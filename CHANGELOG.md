@@ -19,6 +19,13 @@ All notable changes to **Longwang (龍王)** are documented in this file.
   - **East Sea Git SCM Workbench** (`Ctrl+Shift+G`) with live `git status`, staging/unstaging, commits, diff launch, commit log, and status bar branch badge (`gitClient.ts`).
   - **GDB/MI Step Debugger** (`Shift+F5`, `cppDebugger.ts`, `debugGutter.ts`) with clickable CodeMirror breakpoint orbs, `Continue`/`Step Over`/`Step Into`/`Step Out`, call stack frames, locals, watch expression evaluator, and MI console.
   - **Compiler Explorer** (`ASM / Inc` tab) compiling active C++23 buffers to Intel x64 Assembly (`-S -masm=intel` / MSVC `/FAs`) or Preprocessed source with `c++filt` symbol demangling and `#include` inspection.
+- **Full TUI Terminal Emulator (`@xterm/xterm` + `@xterm/addon-fit`)**:
+  - Replaced plain text terminal view with real VT100/Xterm rendering bound directly to Windows ConPTY with `ResizeObserver` fit and global hotkey pass-through when focused, enabling full interactive TUI navigation/saving/exiting in `ir pmon`, `ir nettop`, `ir edit`, `ir fm`, Vim, etc.
+- **Help -> About & Searchable Documentation Modals (`AboutModal.tsx`, `DocsModal.tsx`)**:
+  - Added `Help` menu with product details, author links (**Abhishek Mitra / indoctrinatedrecluse**, Portfolio, GitHub, **Selene**, **IndoctrinatedEdit**), and dynamically searchable documentation covering features, shortcuts, and live telemetry.
+- **Workspace Remembrance & Deferred Startup Syntax Parsing**:
+  - Added `workspace_sessions` in SQLite remembering open tabs per workspace folder, plus automatic dirty-buffer saving and foreign-workspace file cleanup on workspace open, switch, or `File -> Close Workspace Folder`.
+  - Deferred initial CodeMirror syntax & diagnostic activation briefly on launch/open and removed false underline styling from `tags.invalid` so files never flash red underlines while parsing.
 
 ## [0.2.0] - 2026-12-01
 

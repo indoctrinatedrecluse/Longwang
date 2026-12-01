@@ -34,7 +34,7 @@ import {
 	rectangularSelection,
 } from "@codemirror/view";
 import { showMinimap } from "@replit/codemirror-minimap";
-import { createEffect, onCleanup, onMount } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import type {
 	LongwangExtensionRecord,
 	ResolvedGrammarBinding,
@@ -104,6 +104,16 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	let currentPath = "";
 	let lastExternalVersion = -1;
 	let suppressUpdate = false;
+	const [syntaxSettled, setSyntaxSettled] = createSignal(false);
+	let settleTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function scheduleSyntaxSettle() {
+		setSyntaxSettled(false);
+		clearTimeout(settleTimer);
+		settleTimer = setTimeout(() => {
+			setSyntaxSettled(true);
+		}, 260);
+	}
 
 	function getSnippetCompletions(languageId: string): Completion[] {
 		if (props.resolvedSnippets && props.resolvedSnippets.length > 0) {
@@ -224,12 +234,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		}));
 	}
 
-	function createStateForFile(filePath: string, text: string): EditorState {
-		const lang = resolveLanguage(filePath, props.resolvedGrammars);
-		const syntaxExt = props.activeTheme
-			? buildSyntaxExtension(props.activeTheme)
-			: abyssalHighlightStyle;
-
+	function createStateForFile(_filePath: string, text: string): EditorState {
 		return EditorState.create({
 			doc: text,
 			extensions: [
@@ -248,8 +253,9 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 				highlightSelectionMatches(),
 				history(),
 				lintGutter(),
-				syntaxCompartment.of(syntaxExt),
-				languageCompartment.of(lang.extension),
+				// Deferred until startup & Lezer settle so no premature red underlines appear while launching
+				syntaxCompartment.of([]),
+				languageCompartment.of([]),
 				wrapCompartment.of(props.wordWrap ? EditorView.lineWrapping : []),
 				fontCompartment.of(createFontTheme(props.fontSize)),
 				minimapCompartment.of(createMinimapExtension(Boolean(props.minimapEnabled))),
@@ -324,9 +330,11 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 			state: createStateForFile(props.filePath, props.initialText),
 			parent: hostEl,
 		});
+		scheduleSyntaxSettle();
 	});
 
 	onCleanup(() => {
+		clearTimeout(settleTimer);
 		view?.destroy();
 		view = undefined;
 	});
@@ -341,6 +349,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 			suppressUpdate = true;
 			view.setState(createStateForFile(path, text));
 			suppressUpdate = false;
+			scheduleSyntaxSettle();
 		}
 	});
 
@@ -363,9 +372,16 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 
 	createEffect(() => {
 		const theme = props.activeTheme;
-		if (!view || !theme) return;
+		const settled = syntaxSettled();
+		if (!view) return;
 		view.dispatch({
-			effects: syntaxCompartment.reconfigure(buildSyntaxExtension(theme)),
+			effects: syntaxCompartment.reconfigure(
+				settled
+					? theme
+						? buildSyntaxExtension(theme)
+						: abyssalHighlightStyle
+					: [],
+			),
 		});
 	});
 
@@ -390,7 +406,12 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	createEffect(() => {
 		const grammars = props.resolvedGrammars;
 		const fp = props.filePath;
+		const settled = syntaxSettled();
 		if (!view) return;
+		if (!settled || !grammars || Object.keys(grammars).length === 0) {
+			view.dispatch({ effects: languageCompartment.reconfigure([]) });
+			return;
+		}
 		const resolved = resolveLanguage(fp, grammars);
 		view.dispatch({
 			effects: languageCompartment.reconfigure(resolved.extension),
@@ -425,7 +446,12 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 
 	createEffect(() => {
 		const diags = props.diagnostics;
+		const settled = syntaxSettled();
 		if (!view) return;
+		if (!settled) {
+			view.dispatch(setDiagnostics(view.state, []));
+			return;
+		}
 		const doc = view.state.doc;
 		const mapped: Diagnostic[] = [];
 		for (const d of diags) {

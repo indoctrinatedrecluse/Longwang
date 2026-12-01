@@ -190,6 +190,6 @@ export const abyssalHighlightStyle = syntaxHighlighting(
 		},
 		{ tag: [tags.meta, tags.comment], color: "#64748b", fontStyle: "italic" },
 		{ tag: tags.string, color: "#86efac" },
-		{ tag: tags.invalid, color: "#fb7185", textDecoration: "underline" },
+		{ tag: tags.invalid, color: "#fb7185" },
 	]),
 );

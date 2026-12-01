@@ -43,12 +43,14 @@ import type {
 } from "../shared/rpcSchema";
 import type { LongwangTheme } from "../shared/themeTypes";
 import type { ToolchainResolutionReport } from "../shared/toolchainTypes";
+import AboutModal from "./components/AboutModal";
 import BackdropStage, { type BackdropMode } from "./components/BackdropStage";
 import CodeMirrorPane, {
 	type IncrementalChange,
 } from "./components/CodeMirrorPane";
 import CommandPalette, { type PaletteCommand } from "./components/CommandPalette";
 import DiffMergeModal from "./components/DiffMergeModal";
+import DocsModal from "./components/DocsModal";
 import ExtensionManagerModal from "./components/ExtensionManagerModal";
 import ShortcutsModal from "./components/ShortcutsModal";
 import Sidebar, { type SidebarTab } from "./components/Sidebar";
@@ -193,6 +195,8 @@ export default function App() {
 	const [themeModalOpen, setThemeModalOpen] = createSignal(false);
 	const [shortcutsModalOpen, setShortcutsModalOpen] = createSignal(false);
 	const [updaterModalOpen, setUpdaterModalOpen] = createSignal(false);
+	const [aboutModalOpen, setAboutModalOpen] = createSignal(false);
+	const [docsModalOpen, setDocsModalOpen] = createSignal(false);
 	const [updateResult, setUpdateResult] = createSignal<UpdateCheckResult | null>(
 		null,
 	);
@@ -399,10 +403,15 @@ export default function App() {
 		}
 	});
 
-	async function persistTabs(nextTabs: TabDocument[], nextActive: string | null) {
+	async function persistTabs(
+		nextTabs: TabDocument[],
+		nextActive: string | null,
+		root = workspaceRoot(),
+	) {
 		await hostRpc.saveSessionTabs({
 			openFiles: nextTabs.map((t) => t.path),
 			activeFile: nextActive,
+			workspaceRoot: root || undefined,
 		});
 	}
 
@@ -950,15 +959,78 @@ export default function App() {
 		}
 	}
 
+	function isPathInsideWorkspace(filePath: string, root: string): boolean {
+		const normFile = filePath.replace(/\\/g, "/").toLowerCase();
+		const normRoot = root.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+		return normRoot.length > 0 && (normFile === normRoot || normFile.startsWith(`${normRoot}/`));
+	}
+
+	async function closeWorkspaceFolder() {
+		const prevRoot = workspaceRoot();
+		if (!prevRoot) return;
+		await saveAllDirty();
+		await persistTabs(tabs(), activePath(), prevRoot);
+		for (const t of tabs()) {
+			loro.remove(t.path);
+		}
+		setTabs([]);
+		setActivePath(null);
+		setSnapshots([]);
+		setDiagnosticsMap({});
+		setCppInfo(null);
+		setCppOutline(null);
+		setGitSummary(null);
+		setWorkspaceFiles([]);
+		setWorkspaceRoot("");
+		await hostRpc.closeWorkspaceFolder({ root: prevRoot });
+		showToast(`Saved & closed workspace: ${prevRoot.split(/[/\\]/).pop()}`);
+	}
+
 	async function switchWorkspace(root: string) {
+		const prevRoot = workspaceRoot();
+		const sameRoot =
+			prevRoot.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() ===
+			root.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
+		if (!sameRoot && tabs().length > 0) {
+			await saveAllDirty();
+			if (prevRoot) {
+				await persistTabs(tabs(), activePath(), prevRoot);
+			}
+			// Auto-close any open files that belong to a different workspace
+			const foreign = tabs().filter((t) => !isPathInsideWorkspace(t.path, root));
+			if (foreign.length > 0) {
+				for (const t of foreign) {
+					loro.remove(t.path);
+				}
+				const kept = tabs().filter((t) => isPathInsideWorkspace(t.path, root));
+				setTabs(kept);
+				if (!kept.some((t) => t.path === activePath())) {
+					setActivePath(kept[0]?.path ?? null);
+				}
+				setDiagnosticsMap({});
+			}
+		}
+
 		const res = await hostRpc.setWorkspaceRoot({ root });
 		setWorkspaceRoot(res.workspaceRoot);
+		setRecentWorkspaces(res.recentWorkspaces);
 		const listed = await hostRpc.listWorkspaceFiles({ root: res.workspaceRoot });
 		setWorkspaceFiles(listed.files);
 		await refreshCppInfo(res.workspaceRoot);
 		const extRes = await hostRpc.extList({ rootPath: res.workspaceRoot });
 		applyExtPayload(extRes);
 		void refreshGitSummary(res.workspaceRoot);
+
+		// Restore remembered files for this workspace
+		for (const f of res.openFiles.slice(0, 8)) {
+			if (!tabs().some((t) => t.path === f)) {
+				await openFile(f);
+			}
+		}
+		if (res.activeFile && tabs().some((t) => t.path === res.activeFile)) {
+			setActivePath(res.activeFile);
+		}
 		showToast(`Workspace: ${res.workspaceRoot}`);
 	}
 
@@ -1125,6 +1197,9 @@ export default function App() {
 		{ id: "ext-modal", category: "EXT", label: "Extensions: Open Extension Manager (.lwext / .dll)", shortcut: "Ctrl+Shift+X", run: () => setExtModalOpen(true) },
 		{ id: "theme-modal", category: "THEME", label: "Themes: Open Imperial Theme Studio (.lwtheme)", shortcut: "Ctrl+,", run: () => setThemeModalOpen(true) },
 		{ id: "shortcuts-modal", category: "HELP", label: "Help: View Keyboard Shortcuts", run: () => setShortcutsModalOpen(true) },
+		{ id: "docs-modal", category: "HELP", label: "Help: Search Documentation & Guide...", run: () => setDocsModalOpen(true) },
+		{ id: "about-modal", category: "HELP", label: "Help: About Longwang (龍王) & Author", run: () => setAboutModalOpen(true) },
+		{ id: "close-workspace", category: "FILE", label: "Workspace: Close Folder (Auto-Save & Remember Tabs)", run: () => void closeWorkspaceFolder() },
 		{ id: "updater-modal", category: "HELP", label: "Updates: Check for Longwang Updates...", run: () => setUpdaterModalOpen(true) },
 		{ id: "backdrop-still", category: "PALACE", label: "Backdrop: Still Mode / Next Still", run: handleStillButtonClick },
 		{ id: "backdrop-video", category: "PALACE", label: "Backdrop: Video Mode / Next Video", run: handleVideoButtonClick },
@@ -1140,6 +1215,7 @@ export default function App() {
 				{ id: "m-new", label: "New File...", shortcut: "Ctrl+N", action: () => openNewEntryDialog(workspaceRoot(), false) },
 				{ id: "m-open", label: "Open File...", shortcut: "Ctrl+O", action: () => void pickAndOpenFiles() },
 				{ id: "m-folder", label: "Open Workspace Folder...", action: () => void pickWorkspaceFolder() },
+				{ id: "m-close-folder", label: "Close Workspace Folder", action: () => void closeWorkspaceFolder() },
 				{ separator: true },
 				{ id: "m-save", label: "Save", shortcut: "Ctrl+S", action: () => void saveActiveFile() },
 				{ id: "m-save-all", label: "Save All", shortcut: "Ctrl+Shift+S", action: () => void saveAllDirty() },
@@ -1198,9 +1274,17 @@ export default function App() {
 				{ id: "m-ext", label: "Extension Manager (.lwext / .dll)...", shortcut: "Ctrl+Shift+X", action: () => setExtModalOpen(true) },
 				{ id: "m-wren", label: "Wren Oracles Studio", action: () => { setShowSidebar(true); setSidebarTab("wren"); } },
 				{ id: "m-crdt", label: "Night-Pearl CRDT Inspector", action: () => { setShowSidebar(true); setSidebarTab("crdt"); } },
-				{ separator: true },
+			],
+		},
+		{
+			id: "help",
+			label: "Help",
+			items: [
+				{ id: "m-docs", label: "Documentation & Search Guide...", action: () => setDocsModalOpen(true) },
 				{ id: "m-keys", label: "Keyboard Shortcuts...", action: () => setShortcutsModalOpen(true) },
+				{ separator: true },
 				{ id: "m-updates", label: "Check for Updates...", action: () => setUpdaterModalOpen(true) },
+				{ id: "m-about", label: "About Longwang (龍王)...", action: () => setAboutModalOpen(true) },
 			],
 		},
 	]);
@@ -1231,6 +1315,16 @@ export default function App() {
 		});
 
 		const onGlobalKey = (e: KeyboardEvent) => {
+			// When focused inside @xterm/xterm ConPTY TUI (ir pmon, ir nettop, ir edit, vim, etc.),
+			// let the TUI receive all keys (Ctrl+S, Ctrl+Q, Esc, arrows, F1-F12) except Ctrl+` hide toggle.
+			const inTerminal = !!(e.target as HTMLElement | null)?.closest(".lw-xterm-container");
+			if (inTerminal) {
+				if (e.ctrlKey && e.key === "`") {
+					e.preventDefault();
+					setShowTerminal((v) => !v);
+				}
+				return;
+			}
 			const key = e.key.toLowerCase();
 			if (e.key === "F1") {
 				e.preventDefault();
@@ -1359,12 +1453,14 @@ export default function App() {
 
 		applyExtPayload(extRes);
 
-		await refreshCppInfo(startup.workspaceRoot);
-		void refreshGitSummary(startup.workspaceRoot);
-		const listed = await hostRpc.listWorkspaceFiles({
-			root: startup.workspaceRoot,
-		});
-		setWorkspaceFiles(listed.files);
+		if (startup.workspaceRoot) {
+			await refreshCppInfo(startup.workspaceRoot);
+			void refreshGitSummary(startup.workspaceRoot);
+			const listed = await hostRpc.listWorkspaceFiles({
+				root: startup.workspaceRoot,
+			});
+			setWorkspaceFiles(listed.files);
+		}
 
 		for (const f of startup.openFiles.slice(0, 8)) {
 			await openFile(f);
@@ -2107,6 +2203,7 @@ export default function App() {
 								shells={toolchainReport()?.shells ?? []}
 								selectedShellId={selectedShellId()}
 								onSelectShell={(sid) => setSelectedShellId(sid)}
+								activeTheme={activeTheme()}
 								activeTab={bottomTab()}
 								onTabChange={setBottomTab}
 								runnerEnabled={runnerExtEnabled()}
@@ -2346,6 +2443,23 @@ export default function App() {
 				initialResult={updateResult()}
 				onResultUpdate={setUpdateResult}
 				onClose={() => setUpdaterModalOpen(false)}
+			/>
+
+			<AboutModal
+				open={aboutModalOpen()}
+				version={updateResult()?.currentVersion ?? "0.1.0"}
+				coreVersion={coreVersion()}
+				onOpenDocs={() => setDocsModalOpen(true)}
+				onClose={() => setAboutModalOpen(false)}
+			/>
+
+			<DocsModal
+				open={docsModalOpen()}
+				extensionResolution={extensionResolution()}
+				toolchainReport={toolchainReport()}
+				onOpenCommandPalette={() => void openUnifiedPalette(">")}
+				onOpenExtensionManager={() => setExtModalOpen(true)}
+				onClose={() => setDocsModalOpen(false)}
 			/>
 
 			<DiffMergeModal

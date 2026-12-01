@@ -73,11 +73,13 @@ const ptySessions = new Map<number, NativeConPty>();
 let nextPtyId = 1;
 
 let workspaceRoot = store.getSession("workspaceRoot");
-if (!workspaceRoot || !existsSync(workspaceRoot)) {
+if (workspaceRoot === null) {
 	workspaceRoot = process.cwd();
 	store.recordWorkspace(workspaceRoot);
+} else if (workspaceRoot && !existsSync(workspaceRoot)) {
+	workspaceRoot = "";
 }
-extensionManager.scanAll(workspaceRoot);
+extensionManager.scanAll(workspaceRoot || undefined);
 
 const lspManager = new LspManager((filePath, diagnostics) => {
 	try {
@@ -99,9 +101,12 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 	handlers: {
 		requests: {
 			getStartupState: () => {
-				const tabs = store.getOpenTabs();
+				const root = workspaceRoot ?? "";
+				const tabs = root
+					? store.getOpenTabs(root)
+					: { openFiles: [], activeFile: null };
 				return {
-					workspaceRoot: workspaceRoot!,
+					workspaceRoot: root,
 					coreVersion: getCoreVersion(),
 					recentWorkspaces: store.getRecentWorkspaces(),
 					openFiles: tabs.openFiles.filter((f) => existsSync(f)),
@@ -115,15 +120,13 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 
 			pickWorkspaceFolder: async () => {
 				const selected = await Utils.openFileDialog({
-					startingFolder: workspaceRoot ?? process.cwd(),
+					startingFolder: workspaceRoot || process.cwd(),
 					canChooseFiles: false,
 					canChooseDirectory: true,
 					allowsMultipleSelection: false,
 				});
 				if (!selected.length) return { workspaceRoot: null };
-				workspaceRoot = selected[0];
-				store.recordWorkspace(workspaceRoot);
-				return { workspaceRoot };
+				return { workspaceRoot: selected[0] };
 			},
 
 			pickOpenFile: async () => {
@@ -141,7 +144,23 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 					workspaceRoot = root;
 					store.recordWorkspace(root);
 				}
-				return { workspaceRoot: workspaceRoot! };
+				const resolved = workspaceRoot!;
+				const tabs = store.getOpenTabs(resolved);
+				return {
+					workspaceRoot: resolved,
+					openFiles: tabs.openFiles.filter((f) => existsSync(f)),
+					activeFile:
+						tabs.activeFile && existsSync(tabs.activeFile)
+							? tabs.activeFile
+							: null,
+					recentWorkspaces: store.getRecentWorkspaces(),
+				};
+			},
+
+			closeWorkspaceFolder: () => {
+				workspaceRoot = "";
+				store.setSession("workspaceRoot", "");
+				return { ok: true };
 			},
 
 			listWorkspaceFiles: ({ root, maxFiles }) => {
@@ -339,8 +358,12 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return { snapshots: store.listCrdtSnapshots(filePath) };
 			},
 
-			saveSessionTabs: ({ openFiles, activeFile }) => {
-				store.saveOpenTabs(openFiles, activeFile);
+			saveSessionTabs: ({ openFiles, activeFile, workspaceRoot: reqRoot }) => {
+				store.saveOpenTabs(
+					openFiles,
+					activeFile,
+					reqRoot ?? (workspaceRoot || undefined),
+				);
 				return { ok: true };
 			},
 
@@ -833,7 +856,7 @@ const ptyPumpInterval = setInterval(() => {
 			} catch {}
 		}
 	}
-}, 28);
+}, 16);
 
 async function getMainViewUrl(): Promise<string> {
 	const channel = await Updater.localInfo.channel();

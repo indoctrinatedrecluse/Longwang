@@ -170,7 +170,16 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 			};
 			setWorkspaceRoot: {
 				params: { root: string };
-				response: { workspaceRoot: string };
+				response: {
+					workspaceRoot: string;
+					openFiles: string[];
+					activeFile: string | null;
+					recentWorkspaces: string[];
+				};
+			};
+			closeWorkspaceFolder: {
+				params: { root?: string };
+				response: { ok: boolean };
 			};
 			listWorkspaceFiles: {
 				params: { root: string; maxFiles?: number };
@@ -234,7 +243,11 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				response: { snapshots: CrdtSnapshotRecord[] };
 			};
 			saveSessionTabs: {
-				params: { openFiles: string[]; activeFile: string | null };
+				params: {
+					openFiles: string[];
+					activeFile: string | null;
+					workspaceRoot?: string;
+				};
 				response: { ok: boolean };
 			};
 			ptySpawn: {

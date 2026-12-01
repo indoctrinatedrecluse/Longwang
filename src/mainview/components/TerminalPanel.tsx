@@ -1,7 +1,19 @@
-import { AlertTriangle, Play, RotateCcw, Terminal as TerminalIcon, Trash2, X, Zap } from "lucide-solid";
+import { FitAddon } from "@xterm/addon-fit";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import {
+	AlertTriangle,
+	Play,
+	RotateCcw,
+	Terminal as TerminalIcon,
+	Trash2,
+	X,
+	Zap,
+} from "lucide-solid";
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import type { PolyglotRunResult } from "../../shared/ideTypes";
 import type { LspDiagnostic } from "../../shared/rpcSchema";
+import type { LongwangTheme } from "../../shared/themeTypes";
 import type {
 	ResolvedLanguageToolchain,
 	ResolvedShell,
@@ -14,6 +26,7 @@ export interface TerminalPanelProps {
 	shells: ResolvedShell[];
 	selectedShellId: string;
 	onSelectShell: (shellId: string) => void;
+	activeTheme?: LongwangTheme | null;
 	activeTab?: "terminal" | "problems" | "runner";
 	onTabChange?: (tab: "terminal" | "problems" | "runner") => void;
 	runnerEnabled?: boolean;
@@ -25,76 +38,148 @@ export interface TerminalPanelProps {
 	onClose: () => void;
 }
 
-// Strips ANSI CSI/OSC sequences cleanly so ConPTY output renders crisply in DOM
-function stripAnsi(input: string): string {
-	return input
-		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-		.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
-		.replace(/\x1b[@-Z\\-_]/g, "")
-		.replace(/\r/g, "");
-}
-
 export default function TerminalPanel(props: TerminalPanelProps) {
-	const [internalTab, setInternalTab] = createSignal<"terminal" | "problems" | "runner">("terminal");
+	const [internalTab, setInternalTab] = createSignal<
+		"terminal" | "problems" | "runner"
+	>("terminal");
 	const panelTab = () => props.activeTab ?? internalTab();
 	const setPanelTab = (tab: "terminal" | "problems" | "runner") => {
 		setInternalTab(tab);
 		props.onTabChange?.(tab);
 	};
+
 	const [ptyId, setPtyId] = createSignal<number | null>(null);
-	const [outputText, setOutputText] = createSignal<string>(
-		"Spawning Windows ConPTY (C++23)...\n",
-	);
-	const [cmdInput, setCmdInput] = createSignal("");
-	const [history, setHistory] = createSignal<string[]>([]);
-	const [histIdx, setHistIdx] = createSignal(-1);
-	let scrollEl!: HTMLPreElement;
+	let xtermHostEl!: HTMLDivElement;
+	let term: Terminal | undefined;
+	let fitAddon: FitAddon | undefined;
+	let resizeObserver: ResizeObserver | undefined;
+
+	function applyTerminalTheme(t?: LongwangTheme | null) {
+		if (!term) return;
+		const bg = t?.tokens.bgVoid ?? "#070b12";
+		const fg = t?.tokens.text ?? "#e2e8f0";
+		const amber = t?.tokens.amber ?? "#f59e0b";
+		const jade = t?.tokens.jade ?? "#2dd4bf";
+		const cinnabar = t?.tokens.cinnabar ?? "#f43f5e";
+		term.options.theme = {
+			background: bg,
+			foreground: fg,
+			cursor: amber,
+			cursorAccent: bg,
+			selectionBackground: "rgba(45, 212, 191, 0.28)",
+			black: "#0f172a",
+			red: cinnabar,
+			green: jade,
+			yellow: amber,
+			blue: "#38bdf8",
+			magenta: "#c084fc",
+			cyan: "#22d3ee",
+			white: fg,
+			brightBlack: "#64748b",
+			brightRed: "#fb7185",
+			brightGreen: "#5eead4",
+			brightYellow: "#fde047",
+			brightBlue: "#7dd3fc",
+			brightMagenta: "#e879f9",
+			brightCyan: "#67e8f9",
+			brightWhite: "#f8fafc",
+		};
+	}
 
 	async function spawnPty(overrideShellId?: string) {
 		const prev = ptyId();
 		if (prev !== null) {
 			await hostRpc.ptyClose({ ptyId: prev });
 		}
+		fitAddon?.fit();
+		const cols = Math.max(40, term?.cols ?? 110);
+		const rows = Math.max(8, term?.rows ?? 22);
 		const targetShellId = overrideShellId ?? (props.selectedShellId || undefined);
 		const shellInfo = props.shells.find((s) => s.id === targetShellId);
-		setOutputText(
-			shellInfo
-				? `[ConPTY] Spawning ${shellInfo.name} (${shellInfo.source})...\n`
-				: "",
-		);
+		term?.reset();
+		if (shellInfo) {
+			term?.writeln(
+				`\x1b[36m[Four Seas ConPTY]\x1b[0m Spawning ${shellInfo.name} (${shellInfo.source}) — VT100 TUI Ready`,
+			);
+		}
 		const res = await hostRpc.ptySpawn({
 			cwd: props.workspaceRoot,
-			cols: 110,
-			rows: 24,
+			cols,
+			rows,
 			shellId: targetShellId,
 		});
 		if (res.ok) {
 			setPtyId(res.ptyId);
+			term?.focus();
 		} else {
-			setOutputText(`Failed to spawn ConPTY: ${res.error ?? "unknown error"}\n`);
+			term?.writeln(
+				`\x1b[31mFailed to spawn ConPTY: ${res.error ?? "unknown error"}\x1b[0m`,
+			);
 		}
 	}
 
 	onMount(() => {
+		term = new Terminal({
+			cursorBlink: true,
+			scrollback: 6000,
+			convertEol: false,
+			macOptionIsMeta: true,
+			fontFamily:
+				'"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace',
+			fontSize: 12.5,
+			lineHeight: 1.25,
+			allowProposedApi: true,
+		});
+		fitAddon = new FitAddon();
+		term.loadAddon(fitAddon);
+		term.open(xtermHostEl);
+		applyTerminalTheme(props.activeTheme);
+		fitAddon.fit();
+
+		const dataSub = term.onData((data) => {
+			const id = ptyId();
+			if (id !== null) {
+				void hostRpc.ptyWrite({ ptyId: id, data });
+			}
+		});
+
+		const resizeSub = term.onResize(({ cols, rows }) => {
+			const id = ptyId();
+			if (id !== null) {
+				void hostRpc.ptyResize({ ptyId: id, cols, rows });
+			}
+		});
+
+		resizeObserver = new ResizeObserver(() => {
+			if (panelTab() === "terminal") {
+				try {
+					fitAddon?.fit();
+				} catch {}
+			}
+		});
+		resizeObserver.observe(xtermHostEl);
+
 		const unsubOut = onPtyOutput((payload) => {
 			if (payload.ptyId !== ptyId()) return;
-			const clean = stripAnsi(payload.data);
-			if (!clean) return;
-			setOutputText((prev) => {
-				const next = prev + clean;
-				return next.length > 120_000 ? next.slice(next.length - 80_000) : next;
-			});
+			term?.write(payload.data);
 		});
+
 		const unsubExit = onPtyExit((payload) => {
 			if (payload.ptyId === ptyId()) {
-				setOutputText((prev) => prev + "\n[ConPTY session exited]\n");
+				term?.writeln("\r\n\x1b[33m[ConPTY session exited]\x1b[0m");
 				setPtyId(null);
 			}
 		});
+
 		void spawnPty();
+
 		onCleanup(() => {
+			dataSub.dispose();
+			resizeSub.dispose();
+			resizeObserver?.disconnect();
 			unsubOut();
 			unsubExit();
+			term?.dispose();
 			const id = ptyId();
 			if (id !== null) {
 				void hostRpc.ptyClose({ ptyId: id });
@@ -103,53 +188,25 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 	});
 
 	createEffect(() => {
-		outputText();
-		if (scrollEl) {
-			scrollEl.scrollTop = scrollEl.scrollHeight;
+		applyTerminalTheme(props.activeTheme);
+	});
+
+	createEffect(() => {
+		if (panelTab() === "terminal") {
+			queueMicrotask(() => {
+				try {
+					fitAddon?.fit();
+					term?.focus();
+				} catch {}
+			});
 		}
 	});
 
-	async function sendCommand(e: Event) {
-		e.preventDefault();
+	async function sendRawKey(seq: string) {
 		const id = ptyId();
-		if (id === null) return;
-		const cmd = cmdInput();
-		if (cmd.trim().length > 0) {
-			setHistory((h) => [cmd, ...h.slice(0, 49)]);
-			setHistIdx(-1);
-		}
-		setCmdInput("");
-		await hostRpc.ptyWrite({ ptyId: id, data: `${cmd}\r` });
-	}
-
-	async function handleInputKeyDown(e: KeyboardEvent) {
-		if (e.ctrlKey && e.key.toLowerCase() === "c" && !window.getSelection()?.toString()) {
-			const id = ptyId();
-			if (id !== null) {
-				e.preventDefault();
-				await hostRpc.ptyWrite({ ptyId: id, data: "\x03" });
-			}
-			return;
-		}
-		if (e.key === "ArrowUp") {
-			const h = history();
-			const next = Math.min(histIdx() + 1, h.length - 1);
-			if (next >= 0 && h[next] !== undefined) {
-				e.preventDefault();
-				setHistIdx(next);
-				setCmdInput(h[next]);
-			}
-		} else if (e.key === "ArrowDown") {
-			const next = histIdx() - 1;
-			if (next >= 0) {
-				e.preventDefault();
-				setHistIdx(next);
-				setCmdInput(history()[next] ?? "");
-			} else if (histIdx() >= 0) {
-				e.preventDefault();
-				setHistIdx(-1);
-				setCmdInput("");
-			}
+		if (id !== null) {
+			await hostRpc.ptyWrite({ ptyId: id, data: seq });
+			term?.focus();
 		}
 	}
 
@@ -166,9 +223,9 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 	return (
 		<section
 			aria-label="Bottom workbench panel"
-			class="h-56 shrink-0 border-t border-[var(--lw-border)] bg-[var(--lw-bg-panel)] flex flex-col"
+			class="h-64 shrink-0 border-t border-[var(--lw-border)] bg-[var(--lw-bg-panel)] flex flex-col"
 		>
-			<div class="h-8 px-3 border-b border-[var(--lw-border)] flex items-center justify-between text-xs">
+			<div class="h-8 px-3 border-b border-[var(--lw-border)] flex items-center justify-between text-xs shrink-0">
 				<div class="flex items-center gap-3">
 					<button
 						type="button"
@@ -180,7 +237,7 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 						}`}
 					>
 						<TerminalIcon class="w-3.5 h-3.5" />
-						<span>ConPTY Terminal</span>
+						<span>ConPTY TUI</span>
 					</button>
 					<button
 						type="button"
@@ -212,6 +269,41 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 
 				<div class="flex items-center gap-1.5">
 					<Show when={panelTab() === "terminal"}>
+						{/* Helpful clickable TUI control keys alongside direct full-keyboard input */}
+						<div class="hidden sm:flex items-center gap-0.5 mr-1">
+							<button
+								type="button"
+								title="Send Interrupt (Ctrl+C)"
+								onClick={() => void sendRawKey("\x03")}
+								class="px-1.5 py-0.5 text-[10px] font-mono-code rounded border border-[var(--lw-border)] text-[var(--lw-muted)] hover:text-[var(--lw-amber)]"
+							>
+								^C
+							</button>
+							<button
+								type="button"
+								title="Send Escape (Esc)"
+								onClick={() => void sendRawKey("\x1b")}
+								class="px-1.5 py-0.5 text-[10px] font-mono-code rounded border border-[var(--lw-border)] text-[var(--lw-muted)] hover:text-[var(--lw-jade)]"
+							>
+								Esc
+							</button>
+							<button
+								type="button"
+								title="Send Save (Ctrl+S to TUI e.g. ir edit)"
+								onClick={() => void sendRawKey("\x13")}
+								class="px-1.5 py-0.5 text-[10px] font-mono-code rounded border border-[var(--lw-border)] text-[var(--lw-muted)] hover:text-[var(--lw-jade)]"
+							>
+								^S
+							</button>
+							<button
+								type="button"
+								title="Send Quit ('q' to TUI e.g. ir pmon/nettop)"
+								onClick={() => void sendRawKey("q")}
+								class="px-1.5 py-0.5 text-[10px] font-mono-code rounded border border-[var(--lw-border)] text-[var(--lw-muted)] hover:text-[var(--lw-jade)]"
+							>
+								q
+							</button>
+						</div>
 						<select
 							aria-label="ConPTY Shell Profile"
 							value={props.selectedShellId}
@@ -241,7 +333,7 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 							type="button"
 							title="Clear Terminal"
 							aria-label="Clear Terminal"
-							onClick={() => setOutputText("")}
+							onClick={() => term?.clear()}
 							class="p-1 rounded hover:bg-[var(--lw-bg-elevated)] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
 						>
 							<Trash2 class="w-3.5 h-3.5" />
@@ -268,35 +360,16 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 				</div>
 			</div>
 
-			<Show when={panelTab() === "terminal"}>
-				<pre
-					ref={scrollEl}
-					class="flex-1 overflow-y-auto lw-scroll p-2.5 m-0 text-xs font-mono-code bg-[var(--lw-bg-void)] text-[var(--lw-text)] whitespace-pre-wrap break-words select-text"
-				>
-					{outputText()}
-				</pre>
-				<form
-					onSubmit={sendCommand}
-					class="flex items-center gap-2 px-3 py-1.5 border-t border-[var(--lw-border)] bg-[var(--lw-bg-void)]"
-				>
-					<span class="text-xs font-mono-code text-[var(--lw-jade)] font-semibold">
-						PS&gt;
-					</span>
-					<input
-						type="text"
-						value={cmdInput()}
-						onInput={(e) => setCmdInput(e.currentTarget.value)}
-						onKeyDown={(e) => void handleInputKeyDown(e)}
-						placeholder={
-							ptyId() !== null
-								? "Type command and press Enter (Ctrl+C to interrupt)..."
-								: "Shell exited — click Restart"
-						}
-						aria-label="ConPTY terminal input"
-						class="flex-1 bg-transparent text-xs font-mono-code text-[var(--lw-text)] focus:outline-none"
-					/>
-				</form>
-			</Show>
+			{/* Kept mounted (hidden when inactive) so TUI apps like ir pmon/nettop/edit keep live buffers */}
+			<div
+				class={
+					panelTab() === "terminal"
+						? "lw-xterm-container flex-1 min-h-0 p-1.5 bg-[var(--lw-bg-void)] overflow-hidden"
+						: "hidden"
+				}
+			>
+				<div ref={xtermHostEl} class="h-full w-full" />
+			</div>
 
 			<Show when={panelTab() === "problems"}>
 				<div class="flex-1 overflow-y-auto lw-scroll p-2 space-y-1 bg-[var(--lw-bg-void)]">

@@ -125,6 +125,14 @@ export class SqliteStore {
 				updated_at TEXT NOT NULL
 			);
 		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS workspace_sessions (
+				workspace_root TEXT PRIMARY KEY,
+				open_files TEXT NOT NULL,
+				active_file TEXT,
+				updated_at TEXT NOT NULL
+			);
+		`);
 
 		const countRow = this.db
 			.query("SELECT COUNT(*) as c FROM wren_presets")
@@ -170,14 +178,57 @@ export class SqliteStore {
 		return row?.value ?? null;
 	}
 
-	saveOpenTabs(openFiles: string[], activeFile: string | null): void {
-		this.setSession("openFiles", JSON.stringify(openFiles));
-		this.setSession("activeFile", activeFile ?? "");
+	private normalizeRootKey(root: string): string {
+		return root.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 	}
 
-	getOpenTabs(): { openFiles: string[]; activeFile: string | null } {
-		const rawFiles = this.getSession("openFiles");
-		const active = this.getSession("activeFile");
+	saveOpenTabs(
+		openFiles: string[],
+		activeFile: string | null,
+		workspaceRoot?: string,
+	): void {
+		this.setSession("openFiles", JSON.stringify(openFiles));
+		this.setSession("activeFile", activeFile ?? "");
+		if (workspaceRoot && workspaceRoot.trim().length > 0) {
+			const norm = this.normalizeRootKey(workspaceRoot);
+			this.db
+				.prepare(
+					"INSERT INTO workspace_sessions (workspace_root, open_files, active_file, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_root) DO UPDATE SET open_files = excluded.open_files, active_file = excluded.active_file, updated_at = excluded.updated_at",
+				)
+				.run(
+					norm,
+					JSON.stringify(openFiles),
+					activeFile ?? "",
+					new Date().toISOString(),
+				);
+		}
+	}
+
+	getOpenTabs(
+		workspaceRoot?: string,
+	): { openFiles: string[]; activeFile: string | null } {
+		let rawFiles: string | null = null;
+		let active: string | null = null;
+
+		if (workspaceRoot && workspaceRoot.trim().length > 0) {
+			const norm = this.normalizeRootKey(workspaceRoot);
+			const row = this.db
+				.query(
+					"SELECT open_files, active_file FROM workspace_sessions WHERE workspace_root = ?",
+				)
+				.get(norm) as { open_files: string; active_file: string | null } | null;
+			if (row) {
+				rawFiles = row.open_files;
+				active = row.active_file;
+			} else {
+				// First time opening this workspace: start clean instead of leaking tabs from another workspace
+				return { openFiles: [], activeFile: null };
+			}
+		} else {
+			rawFiles = this.getSession("openFiles");
+			active = this.getSession("activeFile");
+		}
+
 		let openFiles: string[] = [];
 		if (rawFiles) {
 			try {

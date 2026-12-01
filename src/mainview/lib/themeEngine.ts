@@ -120,7 +120,7 @@ export function buildSyntaxExtension(theme: LongwangTheme): Extension {
 			},
 			{ tag: [tags.meta, tags.comment], color: s.comment, fontStyle: "italic" },
 			{ tag: tags.string, color: s.string },
-			{ tag: tags.invalid, color: s.invalid, textDecoration: "underline" },
+			{ tag: tags.invalid, color: s.invalid },
 		]),
 	);
 }

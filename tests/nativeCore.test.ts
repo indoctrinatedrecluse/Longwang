@@ -469,4 +469,31 @@ describe("Longwang Modular Language Packs, License Gating & IDE Engines", () => 
 		expect(git.branch.length).toBeGreaterThan(0);
 		expect(git.recentCommits.length).toBeGreaterThan(0);
 	});
+
+	test("remembers open tabs per workspace folder without leaking foreign tabs", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-ws-mem-"));
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dir);
+			store.saveOpenTabs(["D:/ProjA/main.cpp", "D:/ProjA/util.hpp"], "D:/ProjA/main.cpp", "D:\\ProjA\\");
+			store.saveOpenTabs(["D:/ProjB/app.rs"], "D:/ProjB/app.rs", "D:/ProjB");
+
+			const a = store.getOpenTabs("d:/proja");
+			expect(a.openFiles).toEqual(["D:/ProjA/main.cpp", "D:/ProjA/util.hpp"]);
+			expect(a.activeFile).toBe("D:/ProjA/main.cpp");
+
+			const b = store.getOpenTabs("D:\\ProjB\\");
+			expect(b.openFiles).toEqual(["D:/ProjB/app.rs"]);
+			expect(b.activeFile).toBe("D:/ProjB/app.rs");
+
+			const neverOpened = store.getOpenTabs("D:/ProjNever");
+			expect(neverOpened.openFiles).toEqual([]);
+			expect(neverOpened.activeFile).toBeNull();
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
 });
