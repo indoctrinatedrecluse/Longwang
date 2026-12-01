@@ -136,3 +136,17 @@ export interface AgyBinaryStatus {
 	installGuide: string[];
 	accountHint: string;
 }
+
+export interface WorkspaceArchivedChat {
+	threadId: string;
+	providerId: string;
+	workspaceRoot: string;
+	title: string;
+	model: string;
+	mode: AgentPermissionMode;
+	updatedAt: string;
+	messageCount: number;
+	charCount: number;
+	truncated: boolean;
+	preview: string;
+}

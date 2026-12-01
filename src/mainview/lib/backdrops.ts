@@ -76,6 +76,13 @@ export const BACKDROP_ENTRIES: BackdropEntry[] = [
 	},
 ];
 
+export function resolveBackdropUrl(relativeSrc: string, baseUrl?: string): string {
+	const cleanBase = (baseUrl ?? "").trim().replace(/\/+$/, "");
+	if (!cleanBase) return relativeSrc;
+	const stripped = relativeSrc.replace(/^\.\/backdrops\//, "");
+	return `${cleanBase}/${stripped}`;
+}
+
 async function urlExists(url: string): Promise<boolean> {
 	try {
 		const res = await fetch(url, { method: "HEAD" });
@@ -84,7 +91,7 @@ async function urlExists(url: string): Promise<boolean> {
 			return !ct.includes("text/html");
 		}
 	} catch {
-		// Some custom schemes (e.g. views://) may reject HEAD; try lightweight GET
+		// Try lightweight range probe
 	}
 	try {
 		const ctrl = new AbortController();
@@ -102,15 +109,21 @@ async function urlExists(url: string): Promise<boolean> {
 	}
 }
 
-export async function discoverAvailableBackdrops(): Promise<
+export async function discoverAvailableBackdrops(baseUrl?: string): Promise<
 	Array<BackdropEntry & { resolvedSrc: string }>
 > {
 	const available: Array<BackdropEntry & { resolvedSrc: string }> = [];
 	for (const entry of BACKDROP_ENTRIES) {
-		if (await urlExists(entry.src)) {
-			available.push({ ...entry, resolvedSrc: entry.src });
-		} else if (entry.fallbackSrc && (await urlExists(entry.fallbackSrc))) {
-			available.push({ ...entry, resolvedSrc: entry.fallbackSrc });
+		const primary = resolveBackdropUrl(entry.src, baseUrl);
+		if (await urlExists(primary)) {
+			available.push({ ...entry, resolvedSrc: primary });
+			continue;
+		}
+		if (entry.fallbackSrc) {
+			const fallback = resolveBackdropUrl(entry.fallbackSrc, baseUrl);
+			if (await urlExists(fallback)) {
+				available.push({ ...entry, resolvedSrc: fallback });
+			}
 		}
 	}
 	return available;

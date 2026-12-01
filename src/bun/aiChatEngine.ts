@@ -14,6 +14,12 @@ import type {
 	AiWriteRecord,
 } from "../shared/aiTypes";
 import { resolveLanguageModel } from "./aiProviderRegistry";
+import {
+	MAX_MODEL_CONTEXT_CHARS,
+	buildControlledAdditionalContext,
+	persistWorkspaceChatSession,
+	truncateMessagesToHalfBudget,
+} from "./chatHistoryStore";
 import { getCppOutline, listWorkspaceFiles, searchWorkspace } from "./nativeCore";
 import type { SqliteStore } from "./sqliteStore";
 
@@ -131,6 +137,9 @@ export async function runAiChatTurn(params: {
 	workspaceRoot: string;
 	userPrompt: string;
 	activeFilePath?: string | null;
+	openFilePaths?: string[];
+	includeHistoryContext?: boolean;
+	includeFileContext?: boolean;
 	emit: (event: AiStreamEvent) => void;
 	onFileWritten?: (absPath: string, content: string) => void;
 }): Promise<AiChatMessage> {
@@ -143,6 +152,11 @@ export async function runAiChatTurn(params: {
 	activeRuns.set(threadId, { abortController, threadId });
 
 	const previousMessages = store.getAiMessages(threadId);
+	const trimmedPrevious = truncateMessagesToHalfBudget(
+		previousMessages,
+		MAX_MODEL_CONTEXT_CHARS,
+		64,
+	);
 	const userMessage: AiChatMessage = {
 		id: randomUUID(),
 		role: "user",
@@ -154,7 +168,7 @@ export async function runAiChatTurn(params: {
 
 	const threadTitle =
 		previousMessages.length > 0 ? deriveThreadTitle(previousMessages[0].content) : deriveThreadTitle(userPrompt);
-	store.saveAiThread({
+	const threadRecord = {
 		id: threadId,
 		title: threadTitle,
 		workspaceRoot: rootDir,
@@ -162,7 +176,8 @@ export async function runAiChatTurn(params: {
 		model: modelId,
 		mode,
 		updatedAt: userMessage.createdAt,
-	});
+	};
+	store.saveAiThread(threadRecord);
 	store.appendAiMessage(threadId, userMessage);
 
 	const toolCalls: AiToolCallRecord[] = [];
@@ -238,12 +253,31 @@ export async function runAiChatTurn(params: {
 		const resolved = resolveLanguageModel(store, providerId, modelId);
 
 		const modelHistory: ModelMessage[] = [
-			...previousMessages.map((m) => ({
+			...(trimmedPrevious.truncated
+				? [
+						{
+							role: "assistant" as const,
+							content: "[Earlier conversation truncated to 50% budget to keep context responsive.]",
+						},
+					]
+				: []),
+			...trimmedPrevious.messages.map((m) => ({
 				role: m.role,
 				content: m.content,
 			})),
 			{ role: "user", content: userPrompt },
 		];
+
+		const controlledContext = buildControlledAdditionalContext({
+			workspaceRoot: rootDir,
+			providerId,
+			currentThreadId: threadId,
+			userPrompt,
+			activeFilePath: params.activeFilePath,
+			openFilePaths: params.openFilePaths,
+			includeHistoryContext: Boolean(params.includeHistoryContext),
+			includeFileContext: params.includeFileContext !== false,
+		});
 
 		const systemPrompt = [
 			"You are Longwang Oracle, an elite coding & C++23 engineering assistant inside the Longwang IDE.",
@@ -252,7 +286,10 @@ export async function runAiChatTurn(params: {
 			`Permission mode: ${mode}.`,
 			"Use tools directly whenever you need to inspect files, search symbols, outline C++ headers/sources, edit files, or run build/test commands.",
 			"Prefer concise, high-signal technical answers formatted in clean Markdown with fenced code blocks when showing code.",
-		].join("\n");
+			controlledContext,
+		]
+			.filter(Boolean)
+			.join("\n\n");
 
 		const agentTools = {
 			list_files: tool({
@@ -553,6 +590,12 @@ export async function runAiChatTurn(params: {
 		};
 
 		store.appendAiMessage(threadId, assistantMessage);
+		persistWorkspaceChatSession({
+			workspaceRoot: rootDir,
+			thread: threadRecord,
+			messages: store.getAiMessages(threadId),
+			archived: false,
+		});
 		emit({ source: "ai", threadId, type: "done", message: assistantMessage });
 		return assistantMessage;
 	} catch (error) {
@@ -578,6 +621,12 @@ export async function runAiChatTurn(params: {
 			createdAt: new Date().toISOString(),
 		};
 		store.appendAiMessage(threadId, errorAssistant);
+		persistWorkspaceChatSession({
+			workspaceRoot: rootDir,
+			thread: threadRecord,
+			messages: store.getAiMessages(threadId),
+			archived: false,
+		});
 		emit({ source: "ai", threadId, type: "error", error: messageText });
 		emit({ source: "ai", threadId, type: "done", message: errorAssistant });
 		return errorAssistant;

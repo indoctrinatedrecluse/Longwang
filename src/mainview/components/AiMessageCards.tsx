@@ -1,11 +1,14 @@
 import {
+	Archive,
 	CheckCircle2,
 	ChevronDown,
 	ChevronRight,
 	FileEdit,
+	FolderOpen,
 	ShieldAlert,
 	Sparkles,
 	Terminal,
+	Trash2,
 	Wrench,
 	XCircle,
 } from "lucide-solid";
@@ -14,6 +17,7 @@ import type {
 	AiChatMessage,
 	AiPendingApproval,
 	AiToolCallRecord,
+	WorkspaceArchivedChat,
 } from "../../shared/aiTypes";
 import MarkdownView from "./MarkdownView";
 
@@ -229,6 +233,100 @@ export function PendingApprovalBanner(props: {
 					<CheckCircle2 class="w-3.5 h-3.5" />
 					Allow Once
 				</button>
+			</div>
+		</div>
+	);
+}
+
+export function ArchivedHistoryDrawer(props: {
+	storageDir: string;
+	chats: WorkspaceArchivedChat[];
+	onOpenChat: (threadId: string) => void;
+	onDeleteChat: (threadId: string) => void;
+	onClose: () => void;
+}) {
+	return (
+		<div class="flex-1 min-h-0 flex flex-col bg-[var(--lw-bg-panel)]">
+			<div class="px-3 py-2 border-b border-[var(--lw-border)] bg-[var(--lw-bg-void)]/75 flex items-center justify-between gap-2">
+				<div class="min-w-0">
+					<div class="text-xs font-semibold text-[var(--lw-amber)] flex items-center gap-1.5">
+						<Archive class="w-3.5 h-3.5 text-[var(--lw-jade)] shrink-0" />
+						<span>Workspace Chat History</span>
+					</div>
+					<div
+						title={props.storageDir}
+						class="text-[10px] font-mono-code text-[var(--lw-text-muted)] truncate"
+					>
+						{props.storageDir}
+					</div>
+				</div>
+				<button
+					type="button"
+					onClick={props.onClose}
+					class="px-2 py-0.5 rounded text-[10px] lw-btn-theme shrink-0"
+				>
+					Back
+				</button>
+			</div>
+
+			<div class="flex-1 min-h-0 overflow-y-auto lw-scroll p-2.5 space-y-2">
+				<Show when={props.chats.length === 0}>
+					<div class="p-3 rounded-[var(--lw-radius)] border border-dashed border-[var(--lw-border)] text-[11px] text-[var(--lw-text-muted)]">
+						No archived chats found in this workspace folder yet. Starting a new chat automatically archives the active session here.
+					</div>
+				</Show>
+
+				<For each={props.chats}>
+					{(chat) => (
+						<div class="p-2.5 rounded-[var(--lw-radius)] border border-[var(--lw-border)] bg-[var(--lw-bg-void)]/80 space-y-1.5">
+							<div class="flex items-start justify-between gap-2">
+								<div class="min-w-0">
+									<div class="text-xs font-semibold text-[var(--lw-text)] truncate">
+										{chat.title}
+									</div>
+									<div class="text-[10px] text-[var(--lw-text-muted)] flex flex-wrap items-center gap-1.5 mt-0.5">
+										<span class="font-mono-code text-[var(--lw-jade)]">{chat.model}</span>
+										<span>· {chat.messageCount} msgs</span>
+										<span>· {Math.max(1, Math.round(chat.charCount / 1024))} KB</span>
+										<Show when={chat.truncated}>
+											<span class="px-1 rounded bg-amber-500/20 text-amber-300">
+												50% trimmed
+											</span>
+										</Show>
+									</div>
+								</div>
+								<span class="text-[10px] text-[var(--lw-text-muted)] shrink-0">
+									{new Date(chat.updatedAt).toLocaleDateString()}
+								</span>
+							</div>
+
+							<Show when={chat.preview}>
+								<div class="text-[11px] text-[var(--lw-text-muted)] line-clamp-2">
+									{chat.preview}
+								</div>
+							</Show>
+
+							<div class="flex items-center justify-end gap-1.5 pt-1">
+								<button
+									type="button"
+									onClick={() => props.onDeleteChat(chat.threadId)}
+									class="px-2 py-1 rounded-[var(--lw-radius)] border border-[var(--lw-cinnabar)]/40 text-[var(--lw-cinnabar)] hover:bg-[var(--lw-cinnabar)]/15 text-[10px] flex items-center gap-1"
+								>
+									<Trash2 class="w-3 h-3" />
+									Remove
+								</button>
+								<button
+									type="button"
+									onClick={() => props.onOpenChat(chat.threadId)}
+									class="px-2.5 py-1 rounded-[var(--lw-radius)] bg-[var(--lw-jade)]/20 border border-[var(--lw-jade)]/60 text-[var(--lw-jade)] hover:bg-[var(--lw-jade)]/30 text-[10px] font-semibold flex items-center gap-1"
+								>
+									<FolderOpen class="w-3 h-3" />
+									Open Chat
+								</button>
+							</div>
+						</div>
+					)}
+				</For>
 			</div>
 		</div>
 	);

@@ -221,9 +221,11 @@ export default function TitleBar(props: TitleBarProps) {
 			{/* Left: Dragon Seal + Continuous Application Menubar */}
 			<div class="flex items-center gap-2 min-w-0">
 				<div class="flex items-center gap-2 shrink-0">
-					<div class="w-6 h-6 rounded-[var(--lw-radius)] lw-seal-stamp flex items-center justify-center font-bold text-xs">
-						龍
-					</div>
+					<img
+						src="./longwang-crest.png"
+						alt="Longwang"
+						class="w-6 h-6 rounded-[var(--lw-radius)] object-contain shadow-[0_0_12px_var(--lw-accent-glow)]"
+					/>
 					<span class="text-sm font-bold tracking-tight">Longwang</span>
 					<span class="hidden sm:inline text-[11px] text-[var(--lw-amber)] font-semibold">
 						龍王

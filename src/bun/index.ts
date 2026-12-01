@@ -79,10 +79,20 @@ import {
 	resolveAcpPendingApproval,
 	runAntigravityAcpTurn,
 } from "./antigravityAcp";
+import { startBackdropMediaServer } from "./backdropServer";
+import {
+	deleteWorkspaceArchivedChat,
+	getWorkspaceProviderHistoryDir,
+	listWorkspaceArchivedChats,
+	loadWorkspaceArchivedChat,
+	persistWorkspaceChatSession,
+} from "./chatHistoryStore";
+import { randomUUID } from "node:crypto";
 
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
 
+const backdropBaseUrl = startBackdropMediaServer();
 const store = new SqliteStore();
 const extensionManager = new ExtensionManager(store);
 const themeManager = new ThemeManager(store);
@@ -126,6 +136,7 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return {
 					workspaceRoot: root,
 					coreVersion: getCoreVersion(),
+					backdropBaseUrl,
 					recentWorkspaces: store.getRecentWorkspaces(),
 					openFiles: tabs.openFiles.filter((f) => existsSync(f)),
 					activeFile:
@@ -915,6 +926,9 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				workspaceRoot: ws,
 				prompt,
 				activeFilePath,
+				openFilePaths,
+				includeHistoryContext,
+				includeFileContext,
 			}) => {
 				const message = await runAiChatTurn({
 					store,
@@ -925,6 +939,9 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 					workspaceRoot: ws || workspaceRoot || process.cwd(),
 					userPrompt: prompt,
 					activeFilePath,
+					openFilePaths,
+					includeHistoryContext,
+					includeFileContext,
 					emit: (event) => {
 						try {
 							rpc.send.aiStream(event);
@@ -984,6 +1001,9 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				workspaceRoot: ws,
 				prompt,
 				activeFilePath,
+				openFilePaths,
+				includeHistoryContext,
+				includeFileContext,
 			}) => {
 				const message = await runAntigravityAcpTurn({
 					store,
@@ -992,6 +1012,9 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 					workspaceRoot: ws || workspaceRoot || process.cwd(),
 					userPrompt: prompt,
 					activeFilePath,
+					openFilePaths,
+					includeHistoryContext,
+					includeFileContext,
 					emit: (event) => {
 						try {
 							rpc.send.aiStream(event);
@@ -1013,6 +1036,81 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 
 			acpAbortRun: async ({ threadId }) => {
 				return { ok: await abortAcpTurn(threadId) };
+			},
+
+			aiListArchivedChats: ({ workspaceRoot: ws, providerId }) => {
+				const root = ws || workspaceRoot || process.cwd();
+				return {
+					storageDir: getWorkspaceProviderHistoryDir(root, providerId, false),
+					chats: listWorkspaceArchivedChats(root, providerId, false),
+				};
+			},
+
+			aiArchiveAndStartNew: ({
+				workspaceRoot: ws,
+				providerId,
+				currentThreadId,
+				model,
+				mode,
+			}) => {
+				const root = ws || workspaceRoot || process.cwd();
+				const msgs = store.getAiMessages(currentThreadId);
+				let archived = false;
+				if (msgs.length > 0) {
+					const existingThread = store
+						.listAiThreads(root, 100)
+						.find((t) => t.id === currentThreadId);
+					const firstPrompt = msgs.find((m) => m.role === "user")?.content ?? "";
+					const summary = existingThread ?? {
+						id: currentThreadId,
+						title: firstPrompt.trim().replace(/\s+/g, " ").slice(0, 48) || "Archived Session",
+						workspaceRoot: root,
+						providerId: providerId as any,
+						model: model || msgs[msgs.length - 1]?.model || "default",
+						mode: mode ?? "write-allowed-cmd-ask",
+						updatedAt: msgs[msgs.length - 1]?.createdAt || new Date().toISOString(),
+					};
+					persistWorkspaceChatSession({
+						workspaceRoot: root,
+						thread: summary,
+						messages: msgs,
+						archived: true,
+					});
+					archived = true;
+				}
+				return {
+					archived,
+					newThreadId: randomUUID(),
+					chats: listWorkspaceArchivedChats(root, providerId, false),
+				};
+			},
+
+			aiOpenArchivedChat: ({ workspaceRoot: ws, providerId, threadId }) => {
+				const root = ws || workspaceRoot || process.cwd();
+				const loaded = loadWorkspaceArchivedChat(root, providerId, threadId);
+				if (!loaded) {
+					return { ok: false, thread: null, messages: [], truncated: false };
+				}
+				store.saveAiThread(loaded.thread);
+				for (const m of loaded.messages) {
+					store.appendAiMessage(loaded.thread.id, m);
+				}
+				return {
+					ok: true,
+					thread: loaded.thread,
+					messages: loaded.messages,
+					truncated: loaded.truncated,
+				};
+			},
+
+			aiDeleteArchivedChat: ({ workspaceRoot: ws, providerId, threadId }) => {
+				const root = ws || workspaceRoot || process.cwd();
+				const ok = deleteWorkspaceArchivedChat(root, providerId, threadId);
+				store.deleteAiThread(threadId);
+				return {
+					ok,
+					chats: listWorkspaceArchivedChats(root, providerId, false),
+				};
 			},
 		},
 	},

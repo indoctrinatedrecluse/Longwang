@@ -1,9 +1,8 @@
 import {
 	ArrowLeftRight,
 	Blocks,
+	Bot,
 	Bug,
-	ChevronRight,
-	FileCode2,
 	Flame,
 	FlaskConical,
 	FolderOpen,
@@ -11,13 +10,14 @@ import {
 	GitCompare,
 	Keyboard,
 	Layers,
+	MessageSquareCode,
 	Palette,
 	Pause,
 	Play,
+	Plus,
 	Search,
 	Wand2,
 	WrapText,
-	X,
 	Zap,
 } from "lucide-solid";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
@@ -51,6 +51,7 @@ import type {
 	AiProviderMeta,
 	AiThreadSummary,
 	AiToolCallRecord,
+	WorkspaceArchivedChat,
 } from "../shared/aiTypes";
 import AboutModal from "./components/AboutModal";
 import AiCredentialsModal from "./components/AiCredentialsModal";
@@ -61,9 +62,11 @@ import CodeMirrorPane, {
 import CommandPalette, { type PaletteCommand } from "./components/CommandPalette";
 import DiffMergeModal from "./components/DiffMergeModal";
 import DocsModal from "./components/DocsModal";
+import EditorTabsBar from "./components/EditorTabsBar";
 import ExtensionManagerModal from "./components/ExtensionManagerModal";
 import ShortcutsModal from "./components/ShortcutsModal";
 import Sidebar, { type SidebarTab } from "./components/Sidebar";
+import SplashOverlay from "./components/SplashOverlay";
 import TerminalPanel from "./components/TerminalPanel";
 import ThemeManagerModal from "./components/ThemeManagerModal";
 import TitleBar, { type AppMenuGroup } from "./components/TitleBar";
@@ -88,9 +91,16 @@ interface TabDocument {
 	text: string;
 	savedText: string;
 	dirty: boolean;
+	pinned?: boolean;
 	externalVersion: number;
 	docVersion: number;
 	stats: PieceTableStats;
+}
+
+interface NavHistoryEntry {
+	path: string;
+	line?: number;
+	col?: number;
 }
 
 function isCppFile(path: string | null): boolean {
@@ -109,10 +119,18 @@ export default function App() {
 
 	const [tabs, setTabs] = createSignal<TabDocument[]>([]);
 	const [activePath, setActivePath] = createSignal<string | null>(null);
+	const [navHistory, setNavHistory] = createSignal<NavHistoryEntry[]>([]);
+	const [navCursor, setNavCursor] = createSignal(-1);
 	const [sidebarTab, setSidebarTab] = createSignal<SidebarTab>("explorer");
 	const [showSidebar, setShowSidebar] = createSignal(true);
 	const [showTerminal, setShowTerminal] = createSignal(true);
 	const [maximized, setMaximized] = createSignal(false);
+
+	// Splash screen & backdrop runtime URL
+	const [splashVisible, setSplashVisible] = createSignal(true);
+	const [splashStage, setSplashStage] = createSignal("Awakening East Sea Core...");
+	const [splashProgress, setSplashProgress] = createSignal(18);
+	const [backdropBaseUrl, setBackdropBaseUrl] = createSignal("");
 
 	// Editor ergonomics
 	const [wordWrap, setWordWrap] = createSignal(false);
@@ -120,7 +138,7 @@ export default function App() {
 
 	// Backdrop cycler state: Still by default
 	const [backdropMode, setBackdropMode] = createSignal<BackdropMode>("stills");
-	const [backdropOpacity, setBackdropOpacity] = createSignal(0.38);
+	const [backdropOpacity, setBackdropOpacity] = createSignal(0.52);
 	const [backdropPaused, setBackdropPaused] = createSignal(false);
 	const [stillIndex, setStillIndex] = createSignal(0);
 	const [videoIndex, setVideoIndex] = createSignal(0);
@@ -232,6 +250,10 @@ export default function App() {
 	const [acpLiveToolCalls, setAcpLiveToolCalls] = createSignal<AiToolCallRecord[]>([]);
 	const [aiPendingApprovals, setAiPendingApprovals] = createSignal<AiPendingApproval[]>([]);
 	const [acpBinaryStatus, setAcpBinaryStatus] = createSignal<AgyBinaryStatus | null>(null);
+	const [aiArchivedStorageDir, setAiArchivedStorageDir] = createSignal("");
+	const [aiArchivedChats, setAiArchivedChats] = createSignal<WorkspaceArchivedChat[]>([]);
+	const [acpArchivedStorageDir, setAcpArchivedStorageDir] = createSignal("");
+	const [acpArchivedChats, setAcpArchivedChats] = createSignal<WorkspaceArchivedChat[]>([]);
 
 	const [newEntryState, setNewEntryState] = createSignal<{
 		parentDir: string;
@@ -308,18 +330,6 @@ export default function App() {
 			themes()[0] ??
 			null,
 	);
-
-	const activeBreadcrumbs = createMemo(() => {
-		const p = activePath();
-		const root = workspaceRoot();
-		if (!p) return [];
-		const normalizedP = p.replace(/\\/g, "/");
-		const normalizedR = root.replace(/\\/g, "/");
-		const rel = normalizedP.startsWith(normalizedR)
-			? normalizedP.slice(normalizedR.length).replace(/^\/+/, "")
-			: normalizedP;
-		return rel.split("/").filter(Boolean);
-	});
 
 	const activeLoroMeta = createMemo(() => {
 		loroTick();
@@ -593,10 +603,20 @@ export default function App() {
 		});
 	}
 
-	async function openFile(path: string, line?: number, col?: number) {
+	function pushNavHistory(entry: NavHistoryEntry) {
+		const history = navHistory().slice(0, navCursor() + 1);
+		const last = history[history.length - 1];
+		if (last && last.path === entry.path && last.line === entry.line) return;
+		const trimmed = [...history, entry].slice(-50);
+		setNavHistory(trimmed);
+		setNavCursor(trimmed.length - 1);
+	}
+
+	async function openFile(path: string, line?: number, col?: number, recordHistory = true) {
 		const existing = tabs().find((t) => t.path === path);
 		if (existing) {
 			setActivePath(path);
+			if (recordHistory) pushNavHistory({ path, line, col });
 			await persistTabs(tabs(), path);
 			await refreshSnapshots(path);
 			void ensureLspForFile(path, existing.text, existing.docVersion);
@@ -622,14 +642,22 @@ export default function App() {
 			text: res.text,
 			savedText: res.text,
 			dirty: false,
+			pinned: false,
 			externalVersion: 0,
 			docVersion: 1,
 			stats: res.stats,
 		};
 
-		const nextTabs = [...tabs(), doc];
+		const pinnedCount = tabs().filter((t) => t.pinned).length;
+		const nextTabs = [...tabs()];
+		if (pinnedCount === nextTabs.length) {
+			nextTabs.push(doc);
+		} else {
+			nextTabs.push(doc);
+		}
 		setTabs(nextTabs);
 		setActivePath(path);
+		if (recordHistory) pushNavHistory({ path, line, col });
 		await persistTabs(nextTabs, path);
 		await refreshSnapshots(path);
 		void ensureLspForFile(path, res.text, 1);
@@ -637,6 +665,109 @@ export default function App() {
 		if (line !== undefined) {
 			setJumpTarget({ line, col: col ?? 1, nonce: Date.now() });
 		}
+	}
+
+	async function goBackHistory() {
+		const idx = navCursor();
+		if (idx <= 0) return;
+		const target = navHistory()[idx - 1];
+		if (!target) return;
+		setNavCursor(idx - 1);
+		await openFile(target.path, target.line, target.col, false);
+	}
+
+	async function goForwardHistory() {
+		const idx = navCursor();
+		const list = navHistory();
+		if (idx < 0 || idx >= list.length - 1) return;
+		const target = list[idx + 1];
+		if (!target) return;
+		setNavCursor(idx + 1);
+		await openFile(target.path, target.line, target.col, false);
+	}
+
+	function togglePinTab(path: string) {
+		const updated = tabs().map((t) =>
+			t.path === path ? { ...t, pinned: !t.pinned } : t,
+		);
+		const pinned = updated.filter((t) => t.pinned);
+		const unpinned = updated.filter((t) => !t.pinned);
+		const sorted = [...pinned, ...unpinned];
+		setTabs(sorted);
+		void persistTabs(sorted, activePath());
+	}
+
+	function reorderTab(fromPath: string, toPath: string) {
+		const current = [...tabs()];
+		const fromIdx = current.findIndex((t) => t.path === fromPath);
+		const toIdx = current.findIndex((t) => t.path === toPath);
+		if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+		const [moved] = current.splice(fromIdx, 1);
+		current.splice(toIdx, 0, moved);
+		setTabs(current);
+		void persistTabs(current, activePath());
+	}
+
+	async function closeOtherTabs(keepPath: string) {
+		const current = tabs();
+		const kept = current.filter((t) => t.path === keepPath || t.pinned);
+		for (const t of current) {
+			if (!kept.some((k) => k.path === t.path)) {
+				loro.remove(t.path);
+			}
+		}
+		const nextActive = kept.some((t) => t.path === activePath()) ? activePath() : keepPath;
+		setTabs(kept);
+		setActivePath(nextActive);
+		await persistTabs(kept, nextActive);
+	}
+
+	async function closeTabsToRight(anchorPath: string) {
+		const current = tabs();
+		const idx = current.findIndex((t) => t.path === anchorPath);
+		if (idx === -1) return;
+		const kept = current.filter((t, i) => i <= idx || t.pinned);
+		for (const t of current) {
+			if (!kept.some((k) => k.path === t.path)) {
+				loro.remove(t.path);
+			}
+		}
+		const nextActive = kept.some((t) => t.path === activePath())
+			? activePath()
+			: anchorPath;
+		setTabs(kept);
+		setActivePath(nextActive);
+		await persistTabs(kept, nextActive);
+	}
+
+	async function closeSavedTabs() {
+		const current = tabs();
+		const kept = current.filter((t) => t.dirty || t.pinned);
+		for (const t of current) {
+			if (!kept.some((k) => k.path === t.path)) {
+				loro.remove(t.path);
+			}
+		}
+		const nextActive = kept.some((t) => t.path === activePath())
+			? activePath()
+			: (kept[0]?.path ?? null);
+		setTabs(kept);
+		setActivePath(nextActive);
+		await persistTabs(kept, nextActive);
+	}
+
+	async function closeAllTabs() {
+		const current = tabs();
+		const kept = current.filter((t) => t.pinned);
+		for (const t of current) {
+			if (!kept.some((k) => k.path === t.path)) {
+				loro.remove(t.path);
+			}
+		}
+		const nextActive = kept[0]?.path ?? null;
+		setTabs(kept);
+		setActivePath(nextActive);
+		await persistTabs(kept, nextActive);
 	}
 
 	async function pickAndOpenFiles() {
@@ -1016,6 +1147,12 @@ export default function App() {
 		setGitSummary(null);
 		setWorkspaceFiles([]);
 		setWorkspaceRoot("");
+		setAiArchivedChats([]);
+		setAcpArchivedChats([]);
+		setAiMessages([]);
+		setAcpMessages([]);
+		setActiveAiThreadId(crypto.randomUUID());
+		setActiveAcpThreadId(crypto.randomUUID());
 		await hostRpc.closeWorkspaceFolder({ root: prevRoot });
 		showToast(`Saved & closed workspace: ${prevRoot.split(/[/\\]/).pop()}`);
 	}
@@ -1049,6 +1186,22 @@ export default function App() {
 		const res = await hostRpc.setWorkspaceRoot({ root });
 		setWorkspaceRoot(res.workspaceRoot);
 		setRecentWorkspaces(res.recentWorkspaces);
+		setAiMessages([]);
+		setAcpMessages([]);
+		setActiveAiThreadId(crypto.randomUUID());
+		setActiveAcpThreadId(crypto.randomUUID());
+		void hostRpc
+			.aiListArchivedChats({ workspaceRoot: res.workspaceRoot, providerId: "antigravity" })
+			.then((r) => {
+				setAcpArchivedStorageDir(r.storageDir);
+				setAcpArchivedChats(r.chats);
+			});
+		void hostRpc
+			.aiListArchivedChats({ workspaceRoot: res.workspaceRoot, providerId: "openai" })
+			.then((r) => {
+				setAiArchivedStorageDir(r.storageDir);
+				setAiArchivedChats(r.chats);
+			});
 		const listed = await hostRpc.listWorkspaceFiles({ root: res.workspaceRoot });
 		setWorkspaceFiles(listed.files);
 		await refreshCppInfo(res.workspaceRoot);
@@ -1517,6 +1670,12 @@ export default function App() {
 			} else if (e.ctrlKey && key === ",") {
 				e.preventDefault();
 				setThemeModalOpen(true);
+			} else if (e.altKey && e.key === "ArrowLeft") {
+				e.preventDefault();
+				void goBackHistory();
+			} else if (e.altKey && e.key === "ArrowRight") {
+				e.preventDefault();
+				void goForwardHistory();
 			} else if (e.ctrlKey && e.key === "`") {
 				e.preventDefault();
 				setShowTerminal((v) => !v);
@@ -1547,23 +1706,40 @@ export default function App() {
 			window.removeEventListener("keydown", onGlobalKey);
 		});
 
+		setSplashStage("Awakening East Sea C++23 Engine…");
+		setSplashProgress(35);
 		const startup = await hostRpc.getStartupState();
 		setCoreVersion(startup.coreVersion);
+		setBackdropBaseUrl(startup.backdropBaseUrl || "");
 		setWorkspaceRoot(startup.workspaceRoot);
 		setRecentWorkspaces(startup.recentWorkspaces);
 		setWrenPresets(startup.wrenPresets);
 
-		const [themeRes, extRes, vaultRes, threadsRes, acpStatusRes] = await Promise.all([
+		setSplashStage("Resolving Themes, Extensions & Vault…");
+		setSplashProgress(65);
+		const [themeRes, extRes, vaultRes, threadsRes, acpStatusRes, acpArchRes, aiArchRes] = await Promise.all([
 			hostRpc.themeList({ rootPath: startup.workspaceRoot }),
 			hostRpc.extList({ rootPath: startup.workspaceRoot }),
 			hostRpc.aiGetCatalogAndVault(),
 			hostRpc.aiListThreads({ workspaceRoot: startup.workspaceRoot }),
 			hostRpc.acpGetStatus({}),
+			hostRpc.aiListArchivedChats({
+				workspaceRoot: startup.workspaceRoot,
+				providerId: "antigravity",
+			}),
+			hostRpc.aiListArchivedChats({
+				workspaceRoot: startup.workspaceRoot,
+				providerId: "openai",
+			}),
 		]);
 		setAiCatalog(vaultRes.catalog);
 		setAiCredentials(vaultRes.credentials);
 		setAiThreads(threadsRes.threads);
 		setAcpBinaryStatus(acpStatusRes);
+		setAcpArchivedStorageDir(acpArchRes.storageDir);
+		setAcpArchivedChats(acpArchRes.chats);
+		setAiArchivedStorageDir(aiArchRes.storageDir);
+		setAiArchivedChats(aiArchRes.chats);
 
 		setThemes(themeRes.themes);
 		setActiveThemeId(themeRes.activeThemeId);
@@ -1580,6 +1756,8 @@ export default function App() {
 
 		applyExtPayload(extRes);
 
+		setSplashStage("Restoring Workspace Sanctuary…");
+		setSplashProgress(88);
 		if (startup.workspaceRoot) {
 			await refreshCppInfo(startup.workspaceRoot);
 			void refreshGitSummary(startup.workspaceRoot);
@@ -1595,10 +1773,20 @@ export default function App() {
 		if (startup.activeFile) {
 			setActivePath(startup.activeFile);
 		}
+		setSplashStage("Ready");
+		setSplashProgress(100);
+		setTimeout(() => setSplashVisible(false), 320);
 	});
 
 	return (
 		<div class="h-screen w-screen relative overflow-hidden text-[var(--lw-text)]">
+			<SplashOverlay
+				visible={splashVisible()}
+				stage={splashStage()}
+				progress={splashProgress()}
+				version={updateResult()?.currentVersion ?? "0.3.0"}
+			/>
+
 			{/* Still-by-default & Cyclical Video/Still Dragon Palace Backdrop */}
 			<BackdropStage
 				mode={backdropMode()}
@@ -1608,6 +1796,7 @@ export default function App() {
 				stillIndex={stillIndex()}
 				videoIndex={videoIndex()}
 				cycleIndex={cycleIndex()}
+				backdropBaseUrl={backdropBaseUrl()}
 				onStatusChange={setBackdropStatus}
 				onAutoAdvance={handleBackdropAutoAdvance}
 			/>
@@ -1960,38 +2149,107 @@ export default function App() {
 							acpLiveToolCalls={acpLiveToolCalls()}
 							aiPendingApprovals={aiPendingApprovals()}
 							acpBinaryStatus={acpBinaryStatus()}
-							onSelectAiThread={(tid) => {
-								setActiveAiThreadId(tid);
-								void hostRpc.aiGetMessages({ threadId: tid }).then((r) => {
-									setAiMessages(r.messages);
+							aiArchivedStorageDir={aiArchivedStorageDir()}
+							aiArchivedChats={aiArchivedChats()}
+							acpArchivedStorageDir={acpArchivedStorageDir()}
+							acpArchivedChats={acpArchivedChats()}
+							onLoadAiArchivedHistory={async (providerId) => {
+								const res = await hostRpc.aiListArchivedChats({
+									workspaceRoot: workspaceRoot(),
+									providerId,
 								});
+								setAiArchivedStorageDir(res.storageDir);
+								setAiArchivedChats(res.chats);
 							}}
-							onNewAiThread={() => {
-								setActiveAiThreadId(crypto.randomUUID());
+							onOpenAiArchivedChat={async (providerId, tid) => {
+								const res = await hostRpc.aiOpenArchivedChat({
+									workspaceRoot: workspaceRoot(),
+									providerId,
+									threadId: tid,
+								});
+								if (res.ok) {
+									setActiveAiThreadId(tid);
+									setAiMessages(res.messages);
+									if (res.truncated) {
+										showToast("Loaded archived chat (trimmed to half max length)");
+									}
+								}
+							}}
+							onDeleteAiArchivedChat={async (providerId, tid) => {
+								const res = await hostRpc.aiDeleteArchivedChat({
+									workspaceRoot: workspaceRoot(),
+									providerId,
+									threadId: tid,
+								});
+								setAiArchivedChats(res.chats);
+								if (tid === activeAiThreadId()) {
+									setActiveAiThreadId(crypto.randomUUID());
+									setAiMessages([]);
+								}
+							}}
+							onNewAiThread={async (providerId, modelId, mode) => {
+								const res = await hostRpc.aiArchiveAndStartNew({
+									workspaceRoot: workspaceRoot(),
+									providerId,
+									currentThreadId: activeAiThreadId(),
+									model: modelId,
+									mode,
+								});
+								setAiArchivedChats(res.chats);
+								setActiveAiThreadId(res.newThreadId);
 								setAiMessages([]);
+								if (res.archived) {
+									showToast("Archived previous Oracle chat to workspace history");
+								}
 							}}
-							onSelectAcpThread={(tid) => {
-								setActiveAcpThreadId(tid);
-								void hostRpc.aiGetMessages({ threadId: tid }).then((r) => {
-									setAcpMessages(r.messages);
+							onLoadAcpArchivedHistory={async () => {
+								const res = await hostRpc.aiListArchivedChats({
+									workspaceRoot: workspaceRoot(),
+									providerId: "antigravity",
 								});
+								setAcpArchivedStorageDir(res.storageDir);
+								setAcpArchivedChats(res.chats);
 							}}
-							onNewAcpThread={() => {
-								setActiveAcpThreadId(crypto.randomUUID());
+							onOpenAcpArchivedChat={async (tid) => {
+								const res = await hostRpc.aiOpenArchivedChat({
+									workspaceRoot: workspaceRoot(),
+									providerId: "antigravity",
+									threadId: tid,
+								});
+								if (res.ok) {
+									setActiveAcpThreadId(tid);
+									setAcpMessages(res.messages);
+									if (res.truncated) {
+										showToast("Loaded archived ACP chat (trimmed to half max length)");
+									}
+								}
+							}}
+							onDeleteAcpArchivedChat={async (tid) => {
+								const res = await hostRpc.aiDeleteArchivedChat({
+									workspaceRoot: workspaceRoot(),
+									providerId: "antigravity",
+									threadId: tid,
+								});
+								setAcpArchivedChats(res.chats);
+								if (tid === activeAcpThreadId()) {
+									setActiveAcpThreadId(crypto.randomUUID());
+									setAcpMessages([]);
+								}
+							}}
+							onNewAcpThread={async (mode) => {
+								const res = await hostRpc.aiArchiveAndStartNew({
+									workspaceRoot: workspaceRoot(),
+									providerId: "antigravity",
+									currentThreadId: activeAcpThreadId(),
+									model: "antigravity-acp",
+									mode,
+								});
+								setAcpArchivedChats(res.chats);
+								setActiveAcpThreadId(res.newThreadId);
 								setAcpMessages([]);
-							}}
-							onDeleteAiThread={(tid) => {
-								void hostRpc.aiDeleteThread({ threadId: tid }).then(() => {
-									setAiThreads((prev) => prev.filter((t) => t.id !== tid));
-									if (tid === activeAiThreadId()) {
-										setActiveAiThreadId(crypto.randomUUID());
-										setAiMessages([]);
-									}
-									if (tid === activeAcpThreadId()) {
-										setActiveAcpThreadId(crypto.randomUUID());
-										setAcpMessages([]);
-									}
-								});
+								if (res.archived) {
+									showToast("Archived previous ACP chat to .Antigravity history");
+								}
 							}}
 							onOpenAiVault={() => setAiVaultModalOpen(true)}
 							onFetchAiModels={(providerId) =>
@@ -2003,7 +2261,14 @@ export default function App() {
 									return res;
 								})
 							}
-							onSendAi={async ({ providerId, modelId, mode, prompt }) => {
+							onSendAi={async ({
+								providerId,
+								modelId,
+								mode,
+								prompt,
+								includeHistoryContext,
+								includeFileContext,
+							}) => {
 								const tid = activeAiThreadId();
 								setAiMessages((prev) => [
 									...prev,
@@ -2029,6 +2294,9 @@ export default function App() {
 										workspaceRoot: workspaceRoot(),
 										prompt,
 										activeFilePath: activePath(),
+										openFilePaths: tabs().map((t) => t.path),
+										includeHistoryContext,
+										includeFileContext,
 									});
 								} catch (err) {
 									setAiStreaming(false);
@@ -2036,7 +2304,12 @@ export default function App() {
 								}
 							}}
 							onAbortAi={() => void hostRpc.aiAbortRun({ threadId: activeAiThreadId() })}
-							onSendAcp={async ({ mode, prompt }) => {
+							onSendAcp={async ({
+								mode,
+								prompt,
+								includeHistoryContext,
+								includeFileContext,
+							}) => {
 								const tid = activeAcpThreadId();
 								setAcpMessages((prev) => [
 									...prev,
@@ -2060,6 +2333,9 @@ export default function App() {
 										workspaceRoot: workspaceRoot(),
 										prompt,
 										activeFilePath: activePath(),
+										openFilePaths: tabs().map((t) => t.path),
+										includeHistoryContext,
+										includeFileContext,
 									});
 								} catch (err) {
 									setAcpStreaming(false);
@@ -2097,155 +2373,157 @@ export default function App() {
 
 					{/* Center Editor + Bottom Terminal Column */}
 					<div class="flex-1 flex flex-col min-w-0 min-h-0">
-						{/* Tab Bar + Contextual C/C++ IDE Ribbon */}
-						<div class="h-9 border-b border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass flex items-center justify-between shrink-0">
-							<div class="flex items-center h-full overflow-x-auto lw-scroll min-w-0">
-								<For each={tabs()}>
-									{(tab) => {
-										const isActive = () => tab.path === activePath();
-										return (
-											<div
-												class={`group h-full flex items-center gap-2 px-3 border-r border-[var(--lw-border)] text-xs cursor-pointer select-none shrink-0 transition-colors ${
-													isActive()
-														? "bg-[var(--lw-bg-void)] text-[var(--lw-jade)] border-t-2 border-t-[var(--lw-amber)] shadow-[inset_0_2px_10px_var(--lw-accent-glow)]"
-														: "text-[var(--lw-muted)] hover:text-[var(--lw-text)] hover:bg-[var(--lw-bg-elevated)]"
-												}`}
-												onClick={() => void openFile(tab.path)}
-											>
-												<FileCode2
-													class={`w-3.5 h-3.5 shrink-0 ${
-														isCppFile(tab.path) ? "text-[var(--lw-amber)]" : ""
-													}`}
-												/>
-												<span class="font-mono-code">{tab.name}</span>
-												<Show when={tab.dirty}>
-													<span
-														class="w-2 h-2 rounded-full bg-[var(--lw-cinnabar)]"
-														title="Unsaved changes"
-													/>
-												</Show>
-												<button
-													type="button"
-													aria-label={`Close ${tab.name}`}
-													onClick={(e) => {
-														e.stopPropagation();
-														void closeTab(tab.path);
-													}}
-													class="p-0.5 rounded opacity-60 group-hover:opacity-100 hover:bg-[var(--lw-bg-elevated)]"
-												>
-													<X class="w-3 h-3" />
-												</button>
-											</div>
-										);
-									}}
-								</For>
-							</div>
-
-							<div class="flex items-center gap-1 px-2 border-l border-[var(--lw-border)] shrink-0">
-								<Show when={minimapExtEnabled()}>
+						{/* Rich File Tabs, Drag Reordering, Context Menu & Interactive Breadcrumbs */}
+						<EditorTabsBar
+							tabs={tabs().map((t) => ({
+								path: t.path,
+								name: t.name,
+								dirty: t.dirty,
+								pinned: t.pinned,
+							}))}
+							activePath={activePath()}
+							workspaceRoot={workspaceRoot()}
+							symbols={cppOutline()?.symbols ?? []}
+							canGoBack={navCursor() > 0}
+							canGoForward={navCursor() >= 0 && navCursor() < navHistory().length - 1}
+							onSelectTab={(p) => void openFile(p)}
+							onCloseTab={(p) => void closeTab(p)}
+							onCloseOthers={(p) => void closeOtherTabs(p)}
+							onCloseRight={(p) => void closeTabsToRight(p)}
+							onCloseSaved={() => void closeSavedTabs()}
+							onCloseAll={() => void closeAllTabs()}
+							onTogglePin={togglePinTab}
+							onReorderTab={reorderTab}
+							onCopyPath={(p, relative) => {
+								let value = p;
+								if (relative && workspaceRoot()) {
+									const rootNorm = workspaceRoot().replace(/\\/g, "/").replace(/\/+$/, "");
+									const fileNorm = p.replace(/\\/g, "/");
+									if (fileNorm.toLowerCase().startsWith(`${rootNorm.toLowerCase()}/`)) {
+										value = fileNorm.slice(rootNorm.length + 1);
+									}
+								}
+								void navigator.clipboard?.writeText(value);
+								showToast(`Copied: ${value}`);
+							}}
+							onRevealInSidebar={(p) => {
+								setShowSidebar(true);
+								setSidebarTab("explorer");
+								showToast(`Revealing ${p.split(/[/\\]/).pop()}`);
+							}}
+							onDiffFile={(p) => {
+								void openFile(p).then(() => setDiffModalOpen(true));
+							}}
+							onGoBack={() => void goBackHistory()}
+							onGoForward={() => void goForwardHistory()}
+							onJumpLine={(line) => setJumpTarget({ line, col: 1, nonce: Date.now() })}
+							rightControls={
+								<div class="flex items-center gap-1 px-2 border-l border-[var(--lw-border)] shrink-0">
+									<Show when={minimapExtEnabled()}>
+										<button
+											type="button"
+											title="Toggle Jade Scroll Minimap (Alt+M)"
+											onClick={() => setMinimapPref((v) => !v)}
+											class={`p-1 rounded-[calc(var(--lw-radius)-2px)] text-[11px] ${
+												minimapPref()
+													? "text-[var(--lw-jade)] bg-[var(--lw-btn-hover)]"
+													: "text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+											}`}
+										>
+											<Layers class="w-3.5 h-3.5" />
+										</button>
+									</Show>
+									<Show when={diffExtEnabled() && activeTab()}>
+										<button
+											type="button"
+											title="Mirror Tide Side-by-Side Diff (Alt+D)"
+											onClick={() => setDiffModalOpen(true)}
+											class="p-1 rounded-[calc(var(--lw-radius)-2px)] text-[var(--lw-muted)] hover:text-[var(--lw-jade)]"
+										>
+											<GitCompare class="w-3.5 h-3.5" />
+										</button>
+									</Show>
+									<Show when={runnerExtEnabled() && activeTab()}>
+										<button
+											type="button"
+											title="Run Active File via Polyglot Engine (Ctrl+F5)"
+											disabled={polyglotRunning()}
+											onClick={() => void handleRunPolyglot()}
+											class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-[var(--lw-jade)] flex items-center gap-1"
+										>
+											<Zap class="w-3 h-3" />
+											<span>Exec</span>
+										</button>
+									</Show>
 									<button
 										type="button"
-										title="Toggle Jade Scroll Minimap (Alt+M)"
-										onClick={() => setMinimapPref((v) => !v)}
+										title="Toggle Word Wrap (Alt+Z)"
+										onClick={() => setWordWrap((w) => !w)}
 										class={`p-1 rounded-[calc(var(--lw-radius)-2px)] text-[11px] ${
-											minimapPref()
+											wordWrap()
 												? "text-[var(--lw-jade)] bg-[var(--lw-btn-hover)]"
 												: "text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
 										}`}
 									>
-										<Layers class="w-3.5 h-3.5" />
+										<WrapText class="w-3.5 h-3.5" />
 									</button>
-								</Show>
-								<Show when={diffExtEnabled() && activeTab()}>
-									<button
-										type="button"
-										title="Mirror Tide Side-by-Side Diff (Alt+D)"
-										onClick={() => setDiffModalOpen(true)}
-										class="p-1 rounded-[calc(var(--lw-radius)-2px)] text-[var(--lw-muted)] hover:text-[var(--lw-jade)]"
-									>
-										<GitCompare class="w-3.5 h-3.5" />
-									</button>
-								</Show>
-								<Show when={runnerExtEnabled() && activeTab()}>
-									<button
-										type="button"
-										title="Run Active File via Polyglot Engine (Ctrl+F5)"
-										disabled={polyglotRunning()}
-										onClick={() => void handleRunPolyglot()}
-										class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-[var(--lw-jade)] flex items-center gap-1"
-									>
-										<Zap class="w-3 h-3" />
-										<span>Exec</span>
-									</button>
-								</Show>
-								<button
-									type="button"
-									title="Toggle Word Wrap (Alt+Z)"
-									onClick={() => setWordWrap((w) => !w)}
-									class={`p-1 rounded-[calc(var(--lw-radius)-2px)] text-[11px] ${
-										wordWrap()
-											? "text-[var(--lw-jade)] bg-[var(--lw-btn-hover)]"
-											: "text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
-									}`}
-								>
-									<WrapText class="w-3.5 h-3.5" />
-								</button>
 
-								<Show when={activeIsCpp()}>
-									<button
-										type="button"
-										title="Switch Header/Source (Alt+O)"
-										onClick={() => void handleCppSwitchCompanion()}
-										class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] flex items-center gap-1"
-									>
-										<ArrowLeftRight class="w-3 h-3" />
-										<span>H/CPP</span>
-									</button>
-									<button
-										type="button"
-										title="clang-format (Shift+Alt+F)"
-										onClick={() => void handleCppFormat()}
-										class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-[var(--lw-jade)] flex items-center gap-1"
-									>
-										<Wand2 class="w-3 h-3" />
-										<span>Fmt</span>
-									</button>
-									<button
-										type="button"
-										title="Compile & Run Current C/C++ File (F5)"
-										disabled={cppBuilding()}
-										onClick={() => void handleCppRunSingle()}
-										class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-amber text-[11px] flex items-center gap-1"
-									>
-										<Play class="w-3 h-3" />
-										<span>Run</span>
-									</button>
-									<Show when={gdbExtEnabled()}>
+									<Show when={activeIsCpp()}>
 										<button
 											type="button"
-											title="Compile (-g) & Debug with GDB/MI (Shift+F5)"
-											onClick={() => void handleStartDebug()}
-											class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-rose-400 flex items-center gap-1"
+											title="Switch Header/Source (Alt+O)"
+											onClick={() => void handleCppSwitchCompanion()}
+											class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] flex items-center gap-1"
 										>
-											<Bug class="w-3 h-3" />
-											<span>Debug</span>
+											<ArrowLeftRight class="w-3 h-3" />
+											<span>H/CPP</span>
 										</button>
-									</Show>
-									<Show when={cppInfo()?.hasTests}>
 										<button
 											type="button"
-											title="Run CTest"
+											title="clang-format (Shift+Alt+F)"
+											onClick={() => void handleCppFormat()}
+											class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-[var(--lw-jade)] flex items-center gap-1"
+										>
+											<Wand2 class="w-3 h-3" />
+											<span>Fmt</span>
+										</button>
+										<button
+											type="button"
+											title="Compile & Run Current C/C++ File (F5)"
 											disabled={cppBuilding()}
-											onClick={() => void handleCppTest()}
-											class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-[var(--lw-amber)] flex items-center gap-1"
+											onClick={() => void handleCppRunSingle()}
+											class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-amber text-[11px] flex items-center gap-1"
 										>
-											<FlaskConical class="w-3 h-3" />
-											<span>Test</span>
+											<Play class="w-3 h-3" />
+											<span>Run</span>
 										</button>
+										<Show when={gdbExtEnabled()}>
+											<button
+												type="button"
+												title="Compile (-g) & Debug with GDB/MI (Shift+F5)"
+												onClick={() => void handleStartDebug()}
+												class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-rose-400 flex items-center gap-1"
+											>
+												<Bug class="w-3 h-3" />
+												<span>Debug</span>
+											</button>
+										</Show>
+										<Show when={cppInfo()?.hasTests}>
+											<button
+												type="button"
+												title="Run CTest"
+												disabled={cppBuilding()}
+												onClick={() => void handleCppTest()}
+												class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-[var(--lw-amber)] flex items-center gap-1"
+											>
+												<FlaskConical class="w-3 h-3" />
+												<span>Test</span>
+											</button>
+										</Show>
 									</Show>
-								</Show>
-							</div>
-						</div>
+								</div>
+							}
+						/>
 
 						{/* Flashy Dragon Kiln C++23 Full IDE HUD Bar */}
 						<Show when={ideMode() === "cpp-ide"}>
@@ -2326,45 +2604,18 @@ export default function App() {
 							</div>
 						</Show>
 
-						{/* Breadcrumbs Strip */}
-						<Show when={activeBreadcrumbs().length > 0}>
-							<div class="h-6 px-3 border-b border-[var(--lw-border)] bg-[var(--lw-bg-void)] lw-glass flex items-center gap-1 text-[11px] font-mono-code text-[var(--lw-muted)] overflow-x-auto lw-scroll shrink-0">
-								<For each={activeBreadcrumbs()}>
-									{(seg, idx) => (
-										<>
-											<Show when={idx() > 0}>
-												<ChevronRight class="w-3 h-3 shrink-0 opacity-60" />
-											</Show>
-											<span
-												class={
-													idx() === activeBreadcrumbs().length - 1
-														? "text-[var(--lw-text)] font-medium"
-														: ""
-												}
-											>
-												{seg}
-											</span>
-										</>
-									)}
-								</For>
-								<Show when={activeIsCpp()}>
-									<span class="ml-auto text-[10px] text-[var(--lw-amber)]">
-										F12: Go to Definition · Alt+O: H/CPP · F5: Run
-									</span>
-								</Show>
-							</div>
-						</Show>
-
 						{/* Editor Surface */}
 						<main class="flex-1 min-h-0 relative overflow-hidden">
 							<Show
 								when={activeTab()}
 								fallback={
 									<div class="h-full w-full flex flex-col items-center justify-center p-8 text-center">
-										<div class="p-7 rounded-[var(--lw-radius)] border border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass lw-corner-ornament shadow-2xl max-w-xl w-full flex flex-col items-center">
-											<div class="w-16 h-16 rounded-[var(--lw-radius)] lw-seal-stamp flex items-center justify-center text-2xl font-bold mb-4">
-												龍王
-											</div>
+										<div class="p-7 rounded-[var(--lw-radius)] border border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass lw-corner-ornament shadow-2xl max-w-2xl w-full flex flex-col items-center">
+											<img
+												src="./longwang-crest.png"
+												alt="Longwang Crest"
+												class="w-16 h-16 rounded-xl object-contain mb-4 shadow-[0_0_24px_var(--lw-accent-glow)]"
+											/>
 											<h2 class="text-xl font-bold tracking-tight mb-1">
 												Longwang · East Sea Dragon Palace
 											</h2>
@@ -2372,6 +2623,14 @@ export default function App() {
 												{coreVersion()}
 											</p>
 											<div class="flex flex-wrap justify-center gap-2 mb-5">
+												<button
+													type="button"
+													onClick={() => openNewEntryDialog(workspaceRoot(), false)}
+													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-theme text-xs flex items-center gap-1.5"
+												>
+													<Plus class="w-3.5 h-3.5 text-[var(--lw-jade)]" />
+													New File (Ctrl+N)
+												</button>
 												<button
 													type="button"
 													onClick={() => void openUnifiedPalette("")}
@@ -2382,11 +2641,27 @@ export default function App() {
 												</button>
 												<button
 													type="button"
+													onClick={() => { setShowSidebar(true); setSidebarTab("ai"); }}
+													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-theme text-xs flex items-center gap-1.5"
+												>
+													<MessageSquareCode class="w-3.5 h-3.5 text-[var(--lw-jade)]" />
+													Oracle AI (Ctrl+Shift+I)
+												</button>
+												<button
+													type="button"
+													onClick={() => { setShowSidebar(true); setSidebarTab("antigravity"); }}
+													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-theme text-xs flex items-center gap-1.5"
+												>
+													<Bot class="w-3.5 h-3.5 text-[var(--lw-amber)]" />
+													Antigravity ACP
+												</button>
+												<button
+													type="button"
 													onClick={() => { setShowSidebar(true); setSidebarTab("cpp"); }}
 													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-amber text-xs flex items-center gap-1.5"
 												>
 													<Flame class="w-3.5 h-3.5" />
-													Dragon Kiln C/C++ IDE
+													Dragon Kiln C/C++
 												</button>
 												<button
 													type="button"
@@ -2395,22 +2670,6 @@ export default function App() {
 												>
 													<FolderOpen class="w-3.5 h-3.5" />
 													Open Folder
-												</button>
-												<button
-													type="button"
-													onClick={() => setThemeModalOpen(true)}
-													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-theme text-xs flex items-center gap-1.5"
-												>
-													<Palette class="w-3.5 h-3.5 text-[var(--lw-amber)]" />
-													Themes
-												</button>
-												<button
-													type="button"
-													onClick={() => setExtModalOpen(true)}
-													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-theme text-xs flex items-center gap-1.5"
-												>
-													<Blocks class="w-3.5 h-3.5 text-[var(--lw-jade)]" />
-													Extensions
 												</button>
 											</div>
 											<Show when={recentWorkspaces().length > 0}>
@@ -2555,7 +2814,7 @@ export default function App() {
 							class="hover:text-[var(--lw-jade)]"
 							title="Check for Updates"
 						>
-							v{updateResult()?.currentVersion ?? "0.2.0"}
+							v{updateResult()?.currentVersion ?? "0.3.0"}
 						</button>
 						<button
 							type="button"
@@ -2725,7 +2984,7 @@ export default function App() {
 
 			<AboutModal
 				open={aboutModalOpen()}
-				version={updateResult()?.currentVersion ?? "0.2.0"}
+				version={updateResult()?.currentVersion ?? "0.3.0"}
 				coreVersion={coreVersion()}
 				onOpenDocs={() => setDocsModalOpen(true)}
 				onClose={() => setAboutModalOpen(false)}

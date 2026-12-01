@@ -2,6 +2,23 @@
 
 All notable changes to **Longwang (龍王)** are documented in this file.
 
+## [0.3.0] - 2026-12-01
+
+### Added & Fixed
+- **Fluid Video Backdrop Range Streaming & Still Cleanup (`backdropServer.ts`, `BackdropStage.tsx`, `app.css`)**:
+  - Added an internal Bun HTTP `127.0.0.1` loopback media server (`startBackdropMediaServer`) serving `.mp4`/`.webm`/`.png`/`.webp` backdrops with full HTTP `206 Partial Content`, `Accept-Ranges: bytes`, and `Content-Range` headers so Edge WebView2 `<video>` playback runs natively without stalling on `views://` or rendering black frames.
+  - Key-remounted `<video>` elements with explicit `muted` + `.play()` lifecycle handling across transitions and removed the procedural radial scallop grid overlay that bled geometric circular artifacts into still mode backdrops.
+- **Sovereign App Crest, Splash Screen & Windows Installer Wizard (`generate-icon.ps1`, `SplashOverlay.tsx`, `longwang_sfx.cpp`, `longwang_sfx.rc`)**:
+  - Generated custom high-resolution imperial Dragon King crest (`longwang-crest.png` & multi-size Vista+ `longwang.ico` embedded in `TitleBar`, `SplashOverlay`, Electrobun executable icon `build.win.icon`, desktop/Start Menu shortcuts, Setup executable, and Windows Apps & Features).
+  - Added theme-consistent animated **Longwang Splash Screen** during engine hydration.
+  - Upgraded the self-extracting installer into a custom dark-themed **Win32 GUI Setup & Uninstaller Wizard** (`LWSFX02`) with **Installation Directory** browser (`IFileDialog`), **Create Desktop Shortcut**, **Create Start Menu Shortcuts**, **Launch After Install**, and full **Windows Control Panel / Apps & Features (`HKCU\...\Uninstall\Longwang`)** icon & uninstaller registration.
+- **Enhanced File Tabs & Navigation (`EditorTabsBar.tsx`, `App.tsx`)**:
+  - Added **Tab Pinning**, **HTML5 Drag-and-Drop Tab Reordering**, middle-click tab close, hover scroll arrows, searchable **Open Tabs Switcher (`▼`)**, **Back / Forward Navigation History (`Alt+Left` / `Alt+Right`)**, interactive **File + C++ Symbol Breadcrumb Bar**, **Empty Sanctuary** quick actions, and right-click context menu (`Close`, `Close Others`, `Close to the Right`, `Close Saved`, `Close All`, `Pin/Unpin`, `Copy Full/Relative Path`, `Reveal in Explorer`, `Diff`).
+- **Workspace-Isolated Cline-Style Chat History & Context Truncation (`chatHistoryStore.ts`, `AiChatPanel.tsx`, `AntigravityPanel.tsx`)**:
+  - Persists conversations isolated per workspace under `%LOCALAPPDATA%\Longwang\<workspace_name>\.Antigravity\` and provider-specific folders (`.openai\`, `.openrouter\`, `.deepseek\`, etc.).
+  - Added **History** drawer to view, resume, or delete archived workspace chats, plus **New Chat** auto-archiving of active sessions.
+  - Enforces automatic **50% truncation** when history or context length exceeds bounds (`truncateMessagesToHalfBudget`) and provides opt-in **Past Chats Memory** and **File Context** injection capped strictly (`buildControlledAdditionalContext`).
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

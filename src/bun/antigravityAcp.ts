@@ -23,6 +23,10 @@ import type {
 	AiToolCallRecord,
 	AiWriteRecord,
 } from "../shared/aiTypes";
+import {
+	buildControlledAdditionalContext,
+	persistWorkspaceChatSession,
+} from "./chatHistoryStore";
 import type { SqliteStore } from "./sqliteStore";
 
 const ACP_BINARY_SETTING_KEY = "acp_binary_path";
@@ -551,6 +555,9 @@ export async function runAntigravityAcpTurn(params: {
 	workspaceRoot: string;
 	userPrompt: string;
 	activeFilePath?: string | null;
+	openFilePaths?: string[];
+	includeHistoryContext?: boolean;
+	includeFileContext?: boolean;
 	emit: (event: AiStreamEvent) => void;
 	onFileWritten?: (absPath: string, content: string) => void;
 }): Promise<AiChatMessage> {
@@ -572,15 +579,16 @@ export async function runAntigravityAcpTurn(params: {
 			? existingMsgs[0].content.slice(0, 48)
 			: userPrompt.trim().replace(/\s+/g, " ").slice(0, 48) || "Antigravity ACP Session";
 
-	store.saveAiThread({
+	const threadRecord = {
 		id: threadId,
 		title,
 		workspaceRoot: rootDir,
-		providerId: "antigravity",
+		providerId: "antigravity" as const,
 		model: "antigravity-acp",
 		mode,
 		updatedAt: userMsg.createdAt,
-	});
+	};
+	store.saveAiThread(threadRecord);
 	store.appendAiMessage(threadId, userMsg);
 
 	const turnState: ActiveAcpTurnState = {
@@ -607,18 +615,29 @@ export async function runAntigravityAcpTurn(params: {
 		});
 		currentHandle.activeTurn = turnState;
 
-		const promptBlocks = params.activeFilePath
-			? [
-					{
-						type: "text" as const,
-						text: `[Context: Active editor file is ${params.activeFilePath}]\n\n${userPrompt}`,
-					},
-				]
-			: [{ type: "text" as const, text: userPrompt }];
+		const controlledContext = buildControlledAdditionalContext({
+			workspaceRoot: rootDir,
+			providerId: "antigravity",
+			currentThreadId: threadId,
+			userPrompt,
+			activeFilePath: params.activeFilePath,
+			openFilePaths: params.openFilePaths,
+			includeHistoryContext: Boolean(params.includeHistoryContext),
+			includeFileContext: params.includeFileContext !== false,
+		});
+
+		const promptPrefix = [
+			params.activeFilePath ? `[Active Editor File: ${params.activeFilePath}]` : "",
+			controlledContext,
+		]
+			.filter(Boolean)
+			.join("\n\n");
+
+		const fullPrompt = promptPrefix ? `${promptPrefix}\n\n${userPrompt}` : userPrompt;
 
 		await currentHandle.connection.agent.request(AGENT_METHODS.session_prompt, {
 			sessionId: currentHandle.sessionId,
-			prompt: promptBlocks,
+			prompt: [{ type: "text" as const, text: fullPrompt }],
 		});
 
 		const assistantMsg: AiChatMessage = {
@@ -635,6 +654,12 @@ export async function runAntigravityAcpTurn(params: {
 			createdAt: new Date().toISOString(),
 		};
 		store.appendAiMessage(threadId, assistantMsg);
+		persistWorkspaceChatSession({
+			workspaceRoot: rootDir,
+			thread: threadRecord,
+			messages: store.getAiMessages(threadId),
+			archived: false,
+		});
 		emit({ source: "acp", threadId, type: "done", message: assistantMsg });
 		return assistantMsg;
 	} catch (error) {
@@ -660,6 +685,12 @@ export async function runAntigravityAcpTurn(params: {
 			createdAt: new Date().toISOString(),
 		};
 		store.appendAiMessage(threadId, errorMsg);
+		persistWorkspaceChatSession({
+			workspaceRoot: rootDir,
+			thread: threadRecord,
+			messages: store.getAiMessages(threadId),
+			archived: false,
+		});
 		emit({ source: "acp", threadId, type: "error", error: friendly });
 		emit({ source: "acp", threadId, type: "done", message: errorMsg });
 		return errorMsg;

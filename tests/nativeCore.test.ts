@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -22,6 +22,19 @@ import {
 	saveCredentialConfig,
 } from "../src/bun/aiProviderRegistry";
 import { getAgyBinaryStatus } from "../src/bun/antigravityAcp";
+import {
+	startBackdropMediaServer,
+	stopBackdropMediaServer,
+} from "../src/bun/backdropServer";
+import {
+	buildControlledAdditionalContext,
+	deleteWorkspaceArchivedChat,
+	getWorkspaceProviderHistoryDir,
+	listWorkspaceArchivedChats,
+	loadWorkspaceArchivedChat,
+	persistWorkspaceChatSession,
+	truncateMessagesToHalfBudget,
+} from "../src/bun/chatHistoryStore";
 import {
 	preprocessMarkdownForStream,
 	renderMarkdownHtml,
@@ -597,5 +610,130 @@ describe("Longwang AI Oracle, DPAPI Vault, Antigravity ACP & Markdown", () => {
 		expect(notes).toContain("Longwang Oracle");
 		expect(notes).toContain("Antigravity ACP");
 		expect(notes).not.toContain("Initial Public Release of Longwang");
+	});
+});
+
+describe("Longwang v0.3.0 Backdrop Streaming & Workspace Chat History", () => {
+	test("serves video & still backdrops with HTTP 206 Partial Content byte ranges", async () => {
+		const baseUrl = startBackdropMediaServer(
+			resolve(process.cwd(), "src", "mainview", "public", "backdrops"),
+		);
+		try {
+			expect(baseUrl).toContain("http://127.0.0.1:");
+
+			const rangeRes = await fetch(`${baseUrl}/videos/east-sea-palace.mp4`, {
+				headers: { Range: "bytes=0-1023" },
+			});
+			expect(rangeRes.status).toBe(206);
+			expect(rangeRes.headers.get("accept-ranges")).toBe("bytes");
+			expect(rangeRes.headers.get("content-type")).toBe("video/mp4");
+			expect(rangeRes.headers.get("content-range")).toMatch(/^bytes 0-1023\//);
+			const slice = new Uint8Array(await rangeRes.arrayBuffer());
+			expect(slice.byteLength).toBe(1024);
+
+			const stillRes = await fetch(`${baseUrl}/stills/palace-courtyard-still.png`);
+			expect(stillRes.status).toBe(200);
+			expect(stillRes.headers.get("content-type")).toBe("image/png");
+		} finally {
+			stopBackdropMediaServer();
+		}
+	});
+
+	test("persists workspace-isolated chat history under .Antigravity & provider dirs with half-budget truncation", () => {
+		const prevData = process.env.LONGWANG_DATA_DIR;
+		const rootData = mkdtempSync(join(tmpdir(), "longwang-chathist-"));
+		process.env.LONGWANG_DATA_DIR = rootData;
+
+		try {
+			const wsAlpha = join(rootData, "AlphaProject");
+			const wsBeta = join(rootData, "BetaProject");
+			mkdirSync(wsAlpha, { recursive: true });
+			const wsAlphaFile = join(wsAlpha, "main.cpp");
+			writeFileSync(wsAlphaFile, "int main() { return 42; }\n", "utf8");
+
+			persistWorkspaceChatSession({
+				workspaceRoot: wsAlpha,
+				thread: {
+					id: "thread-acp-1",
+					title: "Refactor Dragon Kernel",
+					workspaceRoot: wsAlpha,
+					providerId: "antigravity",
+					model: "antigravity-acp",
+					mode: "write-allowed-cmd-ask",
+					updatedAt: "2026-12-01T10:00:00.000Z",
+				},
+				messages: [
+					{
+						id: "m1",
+						role: "user",
+						content: "Fix video backdrop HTTP range streaming.",
+						createdAt: "2026-12-01T10:00:00.000Z",
+					},
+					{
+						id: "m2",
+						role: "assistant",
+						content: "Added HTTP 206 loopback server.",
+						createdAt: "2026-12-01T10:01:00.000Z",
+					},
+				],
+				archived: true,
+			});
+
+			const acpDir = getWorkspaceProviderHistoryDir(wsAlpha, "antigravity", false);
+			expect(acpDir.endsWith(".Antigravity")).toBe(true);
+
+			const alphaAcp = listWorkspaceArchivedChats(wsAlpha, "antigravity");
+			expect(alphaAcp.length).toBe(1);
+			expect(alphaAcp[0].threadId).toBe("thread-acp-1");
+
+			// Completely isolated by workspace AND by provider
+			expect(listWorkspaceArchivedChats(wsBeta, "antigravity")).toEqual([]);
+			expect(listWorkspaceArchivedChats(wsAlpha, "openai")).toEqual([]);
+
+			const loaded = loadWorkspaceArchivedChat(wsAlpha, "antigravity", "thread-acp-1");
+			expect(loaded?.messages.length).toBe(2);
+
+			// Strictly bounded history + active file context generation
+			const ctx = buildControlledAdditionalContext({
+				workspaceRoot: wsAlpha,
+				providerId: "antigravity",
+				currentThreadId: "fresh-thread",
+				userPrompt: "Continue debugging.",
+				activeFilePath: wsAlphaFile,
+				openFilePaths: [wsAlphaFile],
+				includeHistoryContext: true,
+				includeFileContext: true,
+			});
+			expect(ctx).toContain("Refactor Dragon Kernel");
+			expect(ctx).toContain("return 42;");
+
+			// Half-budget truncation check
+			const huge = Array.from({ length: 20 }, (_, i) => ({
+				id: `msg-${i}`,
+				role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+				content: "x".repeat(2000),
+				createdAt: new Date().toISOString(),
+			}));
+			const trimmed = truncateMessagesToHalfBudget(huge, 16_000, 100);
+			expect(trimmed.truncated).toBe(true);
+			expect(trimmed.messages.length).toBeLessThanOrEqual(5);
+
+			expect(deleteWorkspaceArchivedChat(wsAlpha, "antigravity", "thread-acp-1")).toBe(true);
+			expect(listWorkspaceArchivedChats(wsAlpha, "antigravity")).toEqual([]);
+		} finally {
+			if (prevData === undefined) delete process.env.LONGWANG_DATA_DIR;
+			else process.env.LONGWANG_DATA_DIR = prevData;
+			try {
+				rmSync(rootData, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+
+	test("extracts v0.3.0 notes from CHANGELOG.md cleanly", () => {
+		const changelog = readFileSync(resolve(process.cwd(), "CHANGELOG.md"), "utf8");
+		const notes = extractChangelogForVersion(changelog, "0.3.0");
+		expect(notes).toContain("Backdrop Range Streaming");
+		expect(notes).toContain("Workspace-Isolated Cline-Style Chat History");
+		expect(notes).not.toContain("Longwang Oracle · BYOK Agentic AI Chat");
 	});
 });

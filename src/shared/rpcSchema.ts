@@ -16,6 +16,7 @@ import type {
 	AiStreamEvent,
 	AiTestConnectionResult,
 	AiThreadSummary,
+	WorkspaceArchivedChat,
 } from "./aiTypes";
 import type {
 	CppAssemblyResult,
@@ -165,6 +166,7 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				response: {
 					workspaceRoot: string;
 					coreVersion: string;
+					backdropBaseUrl: string;
 					recentWorkspaces: string[];
 					openFiles: string[];
 					activeFile: string | null;
@@ -626,6 +628,9 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					workspaceRoot: string;
 					prompt: string;
 					activeFilePath?: string | null;
+					openFilePaths?: string[];
+					includeHistoryContext?: boolean;
+					includeFileContext?: boolean;
 				};
 				response: { message: AiChatMessage };
 			};
@@ -660,12 +665,57 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					workspaceRoot: string;
 					prompt: string;
 					activeFilePath?: string | null;
+					openFilePaths?: string[];
+					includeHistoryContext?: boolean;
+					includeFileContext?: boolean;
 				};
 				response: { message: AiChatMessage };
 			};
 			acpAbortRun: {
 				params: { threadId: string };
 				response: { ok: boolean };
+			};
+			aiListArchivedChats: {
+				params: { workspaceRoot: string; providerId: string };
+				response: {
+					storageDir: string;
+					chats: WorkspaceArchivedChat[];
+				};
+			};
+			aiArchiveAndStartNew: {
+				params: {
+					workspaceRoot: string;
+					providerId: string;
+					currentThreadId: string;
+					model?: string;
+					mode?: AgentPermissionMode;
+				};
+				response: {
+					archived: boolean;
+					newThreadId: string;
+					chats: WorkspaceArchivedChat[];
+				};
+			};
+			aiOpenArchivedChat: {
+				params: {
+					workspaceRoot: string;
+					providerId: string;
+					threadId: string;
+				};
+				response: {
+					ok: boolean;
+					thread: AiThreadSummary | null;
+					messages: AiChatMessage[];
+					truncated: boolean;
+				};
+			};
+			aiDeleteArchivedChat: {
+				params: {
+					workspaceRoot: string;
+					providerId: string;
+					threadId: string;
+				};
+				response: { ok: boolean; chats: WorkspaceArchivedChat[] };
 			};
 		};
 		messages: Record<never, unknown>;

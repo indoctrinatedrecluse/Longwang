@@ -31,6 +31,7 @@ import type {
 	AiTestConnectionResult,
 	AiThreadSummary,
 	AiToolCallRecord,
+	WorkspaceArchivedChat,
 } from "../../shared/aiTypes";
 import type {
 	ConflictResolutionStrategy,
@@ -189,11 +190,18 @@ export interface SidebarProps {
 	acpLiveToolCalls: AiToolCallRecord[];
 	aiPendingApprovals: AiPendingApproval[];
 	acpBinaryStatus: AgyBinaryStatus | null;
-	onSelectAiThread: (threadId: string) => void;
-	onNewAiThread: () => void;
-	onSelectAcpThread: (threadId: string) => void;
-	onNewAcpThread: () => void;
-	onDeleteAiThread: (threadId: string) => void;
+	aiArchivedStorageDir: string;
+	aiArchivedChats: WorkspaceArchivedChat[];
+	acpArchivedStorageDir: string;
+	acpArchivedChats: WorkspaceArchivedChat[];
+	onLoadAiArchivedHistory: (providerId: AiProviderId) => Promise<void>;
+	onOpenAiArchivedChat: (providerId: AiProviderId, threadId: string) => Promise<void>;
+	onDeleteAiArchivedChat: (providerId: AiProviderId, threadId: string) => Promise<void>;
+	onNewAiThread: (providerId: AiProviderId, modelId: string, mode: AgentPermissionMode) => Promise<void>;
+	onLoadAcpArchivedHistory: () => Promise<void>;
+	onOpenAcpArchivedChat: (threadId: string) => Promise<void>;
+	onDeleteAcpArchivedChat: (threadId: string) => Promise<void>;
+	onNewAcpThread: (mode: AgentPermissionMode) => Promise<void>;
 	onOpenAiVault: () => void;
 	onFetchAiModels: (providerId: AiProviderId) => Promise<AiTestConnectionResult>;
 	onSendAi: (params: {
@@ -201,9 +209,16 @@ export interface SidebarProps {
 		modelId: string;
 		mode: AgentPermissionMode;
 		prompt: string;
+		includeHistoryContext: boolean;
+		includeFileContext: boolean;
 	}) => Promise<void>;
 	onAbortAi: () => void;
-	onSendAcp: (params: { mode: AgentPermissionMode; prompt: string }) => Promise<void>;
+	onSendAcp: (params: {
+		mode: AgentPermissionMode;
+		prompt: string;
+		includeHistoryContext: boolean;
+		includeFileContext: boolean;
+	}) => Promise<void>;
 	onAbortAcp: () => void;
 	onApproveAgentTool: (source: "ai" | "acp", approvalId: string, approved: boolean) => void;
 	onRefreshAcpBinary: () => Promise<void>;
@@ -880,15 +895,18 @@ export default function Sidebar(props: SidebarProps) {
 							threads={props.aiThreads}
 							activeThreadId={props.activeAiThreadId}
 							messages={props.aiMessages}
+							archivedStorageDir={props.aiArchivedStorageDir}
+							archivedChats={props.aiArchivedChats}
 							streaming={props.aiStreaming}
 							streamingText={props.aiStreamingText}
 							streamingReasoning={props.aiStreamingReasoning}
 							liveToolCalls={props.aiLiveToolCalls}
 							pendingApprovals={props.aiPendingApprovals}
 							activeFilePath={props.activeFile}
-							onSelectThread={props.onSelectAiThread}
+							onLoadArchivedHistory={props.onLoadAiArchivedHistory}
+							onOpenArchivedChat={props.onOpenAiArchivedChat}
+							onDeleteArchivedChat={props.onDeleteAiArchivedChat}
 							onNewThread={props.onNewAiThread}
-							onDeleteThread={props.onDeleteAiThread}
 							onOpenVault={props.onOpenAiVault}
 							onFetchModels={props.onFetchAiModels}
 							onSend={props.onSendAi}
@@ -924,9 +942,10 @@ export default function Sidebar(props: SidebarProps) {
 					>
 						<AntigravityPanel
 							binaryStatus={props.acpBinaryStatus}
-							threads={props.aiThreads}
 							activeThreadId={props.activeAcpThreadId}
 							messages={props.acpMessages}
+							archivedStorageDir={props.acpArchivedStorageDir}
+							archivedChats={props.acpArchivedChats}
 							streaming={props.acpStreaming}
 							streamingText={props.acpStreamingText}
 							streamingReasoning={props.acpStreamingReasoning}
@@ -936,9 +955,10 @@ export default function Sidebar(props: SidebarProps) {
 							onRefreshBinary={props.onRefreshAcpBinary}
 							onPickBinary={props.onPickAcpBinary}
 							onLogin={props.onLaunchAcpLogin}
-							onSelectThread={props.onSelectAcpThread}
+							onLoadArchivedHistory={props.onLoadAcpArchivedHistory}
+							onOpenArchivedChat={props.onOpenAcpArchivedChat}
+							onDeleteArchivedChat={props.onDeleteAcpArchivedChat}
 							onNewThread={props.onNewAcpThread}
-							onDeleteThread={props.onDeleteAiThread}
 							onSend={props.onSendAcp}
 							onAbort={props.onAbortAcp}
 							onApprove={(approvalId, approved) =>

@@ -98,46 +98,29 @@ body,
   font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
 }
 
-/* Procedural East Sea Dragon Palace (東海水晶宮) animated caustic backdrop */
+/* Subtle Obsidian East Sea Dragon Palace Base Layer (no heavy geometric bleed) */
 .lw-procedural-palace {
   background:
-    radial-gradient(ellipse 80% 55% at 15% 15%, light-dark(rgba(13, 148, 136, 0.14), rgba(45, 212, 191, 0.13)), transparent 65%),
-    radial-gradient(ellipse 65% 50% at 85% 80%, light-dark(rgba(217, 119, 6, 0.1), rgba(245, 158, 11, 0.1)), transparent 60%),
-    radial-gradient(circle at 50% 45%, light-dark(rgba(190, 18, 60, 0.05), rgba(225, 29, 72, 0.06)), transparent 55%),
-    linear-gradient(155deg, light-dark(#edf5f3, #03070b) 0%, light-dark(#ddebe7, #07131a) 50%, light-dark(#e8f1ee, #04090e) 100%);
-  animation: lw-abyss-drift 26s ease-in-out infinite alternate;
-}
-
-.lw-procedural-palace::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  opacity: light-dark(0.06, 0.08);
-  background-image:
-    radial-gradient(circle at 100% 150%, var(--lw-jade) 24%, transparent 25%),
-    radial-gradient(circle at 0% 150%, var(--lw-jade) 24%, transparent 25%),
-    radial-gradient(circle at 50% 100%, transparent 10%, var(--lw-jade) 11%, transparent 12%),
-    radial-gradient(circle at 50% 0%, transparent 10%, var(--lw-amber) 11%, transparent 12%);
-  background-size: 64px 32px;
-  mask-image: radial-gradient(ellipse at center, black 15%, transparent 80%);
+    radial-gradient(ellipse 85% 60% at 15% 15%, light-dark(rgba(13, 148, 136, 0.12), rgba(45, 212, 191, 0.11)), transparent 65%),
+    radial-gradient(ellipse 70% 55% at 85% 80%, light-dark(rgba(217, 119, 6, 0.08), rgba(245, 158, 11, 0.09)), transparent 60%),
+    linear-gradient(155deg, light-dark(#edf5f3, #03070b) 0%, light-dark(#ddebe7, #061018) 50%, light-dark(#e8f1ee, #04090e) 100%);
+  animation: lw-abyss-drift 28s ease-in-out infinite alternate;
 }
 
 @keyframes lw-abyss-drift {
   0% {
     filter: hue-rotate(0deg) saturate(1);
-    transform: scale(1);
   }
   100% {
-    filter: hue-rotate(-8deg) saturate(1.12);
-    transform: scale(1.03);
+    filter: hue-rotate(-6deg) saturate(1.08);
   }
 }
 
 .lw-backdrop-veil {
   background: radial-gradient(
-    circle at 50% 40%,
-    light-dark(rgba(244, 248, 247, 0.18), rgba(4, 9, 14, 0.22)) 0%,
-    light-dark(rgba(235, 242, 240, 0.56), rgba(4, 8, 12, 0.62)) 100%
+    circle at 50% 42%,
+    light-dark(rgba(244, 248, 247, 0.06), rgba(4, 9, 14, 0.08)) 0%,
+    light-dark(rgba(235, 242, 240, 0.34), rgba(4, 8, 12, 0.42)) 100%
   );
 }
 

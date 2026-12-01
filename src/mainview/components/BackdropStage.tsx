@@ -1,4 +1,5 @@
 import {
+	For,
 	Show,
 	createEffect,
 	createMemo,
@@ -9,6 +10,7 @@ import {
 import {
 	BACKDROP_ENTRIES,
 	discoverAvailableBackdrops,
+	resolveBackdropUrl,
 	type BackdropEntry,
 } from "../lib/backdrops";
 
@@ -22,6 +24,7 @@ export interface BackdropStageProps {
 	stillIndex: number;
 	videoIndex: number;
 	cycleIndex: number;
+	backdropBaseUrl?: string;
 	onStatusChange: (info: {
 		stillsCount: number;
 		videosCount: number;
@@ -35,15 +38,33 @@ type ResolvedBackdrop = BackdropEntry & { resolvedSrc: string };
 
 export default function BackdropStage(props: BackdropStageProps) {
 	const [available, setAvailable] = createSignal<ResolvedBackdrop[]>(
-		// Optimistically include the bundled assets immediately; onError hides missing ones
-		BACKDROP_ENTRIES.map((e) => ({ ...e, resolvedSrc: e.src })),
+		BACKDROP_ENTRIES.map((e) => ({
+			...e,
+			resolvedSrc: resolveBackdropUrl(e.src, props.backdropBaseUrl),
+		})),
 	);
 
-	onMount(async () => {
-		const found = await discoverAvailableBackdrops();
+	async function probeBackdrops(baseUrl?: string) {
+		const found = await discoverAvailableBackdrops(baseUrl);
 		if (found.length > 0) {
 			setAvailable(found);
 		}
+	}
+
+	onMount(() => {
+		void probeBackdrops(props.backdropBaseUrl);
+	});
+
+	createEffect(() => {
+		const base = props.backdropBaseUrl;
+		if (!base) return;
+		setAvailable((prev) =>
+			prev.map((item) => ({
+				...item,
+				resolvedSrc: resolveBackdropUrl(item.src, base),
+			})),
+		);
+		void probeBackdrops(base);
 	});
 
 	const stills = createMemo(() => available().filter((b) => b.kind === "still"));
@@ -74,7 +95,7 @@ export default function BackdropStage(props: BackdropStageProps) {
 			totalCount: available().length,
 			currentTitle: curr
 				? `${curr.title} (${curr.hanzi})`
-				: "Procedural Crystal Palace (東海水晶宮)",
+				: "Obsidian Sanctuary (東海幽玄)",
 		});
 	});
 
@@ -102,46 +123,62 @@ export default function BackdropStage(props: BackdropStageProps) {
 	return (
 		<div
 			aria-hidden="true"
-			class="fixed inset-0 pointer-events-none overflow-hidden z-0"
+			class="fixed inset-0 pointer-events-none overflow-hidden z-0 bg-[#03070b]"
 		>
-			{/* Procedural Abyssal Dragon Palace Base Layer (always present underneath) */}
-			<div class="lw-procedural-palace absolute inset-0" />
+			{/* Base dark obsidian gradient (subtle pattern only when procedural mode is active) */}
+			<Show when={props.mode === "procedural" || !currentItem()}>
+				<div class="lw-procedural-palace absolute inset-0" />
+			</Show>
 
-			{/* Active Still or Moving Video Backdrop */}
-			<Show when={currentItem()}>
+			{/* Keyed mount ensures switching videos calls fresh media decode + playback */}
+			<For each={currentItem() ? [currentItem()!] : []}>
 				{(item) => (
 					<div
-						class="absolute inset-0 transition-opacity duration-700 ease-out"
+						class="absolute inset-0 transition-opacity duration-500 ease-out"
 						style={{
-							opacity: String(Math.min(0.78, Math.max(0.1, props.opacity))),
+							opacity: String(Math.min(0.85, Math.max(0.12, props.opacity))),
 						}}
 					>
 						<Show
-							when={item().kind === "video"}
+							when={item.kind === "video"}
 							fallback={
 								<img
-									src={item().resolvedSrc}
+									src={item.resolvedSrc}
 									alt=""
-									onError={() => markBroken(item().id)}
+									decoding="async"
+									onError={() => markBroken(item.id)}
 									class="w-full h-full object-cover"
 								/>
 							}
 						>
 							<video
-								src={item().resolvedSrc}
+								ref={(el) => {
+									el.muted = true;
+									el.defaultMuted = true;
+									el.playsInline = true;
+									queueMicrotask(() => {
+										el.play().catch(() => {});
+									});
+								}}
+								src={item.resolvedSrc}
 								autoplay
 								muted
 								loop
 								playsinline
-								onError={() => markBroken(item().id)}
+								preload="auto"
+								onCanPlay={(e) => {
+									const v = e.currentTarget;
+									v.muted = true;
+									void v.play().catch(() => {});
+								}}
+								onError={() => markBroken(item.id)}
 								class="w-full h-full object-cover"
 							/>
 						</Show>
 					</div>
 				)}
-			</Show>
+			</For>
 
-			{/* Balanced Readability Vignette so artwork is visible without washing out code */}
 			<div class="lw-backdrop-veil absolute inset-0" />
 		</div>
 	);

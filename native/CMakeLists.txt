@@ -74,9 +74,10 @@ target_include_directories(longwang_core_tests PRIVATE "${CMAKE_CURRENT_SOURCE_D
 target_link_libraries(longwang_core_tests PRIVATE longwang_core)
 add_test(NAME longwang_core_tests COMMAND longwang_core_tests)
 
-# Single-file SFX Windows Installer Bootstrapper
+# Single-file SFX Windows Installer & Uninstaller Wizard
 if(WIN32)
-  add_executable(longwang_sfx tools/longwang_sfx.cpp)
+  add_executable(longwang_sfx WIN32 tools/longwang_sfx.cpp tools/longwang_sfx.rc)
+  target_link_libraries(longwang_sfx PRIVATE comctl32 dwmapi shell32 ole32)
   if(MSVC)
     target_compile_options(longwang_sfx PRIVATE /W4 /utf-8 /permissive-)
   endif()
