@@ -3,6 +3,7 @@ import {
 	Braces,
 	Eraser,
 	FileCode2,
+	FilePlus2,
 	FlaskConical,
 	FolderPlus,
 	Hammer,
@@ -25,6 +26,10 @@ export interface CppKilnPanelProps {
 	cppOutline: CppOutlineResult | null;
 	cppBuildResult: CppBuildResult | null;
 	cppBuilding: boolean;
+	preferredCompilerId: string;
+	onSelectCompiler: (compilerId: string) => void;
+	cppStandard: "c++23" | "c++20" | "c++17";
+	onSelectCppStandard: (std: "c++23" | "c++20" | "c++17") => void;
 	onOpenFile: (path: string, line?: number, col?: number) => void;
 	onCppBuild: (
 		config: "Debug" | "Release" | "RelWithDebInfo",
@@ -35,6 +40,7 @@ export interface CppKilnPanelProps {
 	onCppRunSingle: () => Promise<void>;
 	onCppFormat: () => Promise<void>;
 	onCppSwitchCompanion: () => Promise<void>;
+	onCppCreateCompanion: () => Promise<void>;
 	onCppScaffold: (projectName: string) => Promise<void>;
 	onWriteClangFormat: (
 		style: "LLVM" | "Google" | "Chromium" | "Microsoft",
@@ -84,6 +90,14 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 							</button>
 							<button
 								type="button"
+								title="Create Companion Header/Source (.hpp/.cpp)"
+								onClick={() => void props.onCppCreateCompanion()}
+								class="p-1.5 rounded border border-[var(--lw-border)] hover:border-[var(--lw-amber)] text-[var(--lw-amber)]"
+							>
+								<FilePlus2 class="w-3.5 h-3.5" />
+							</button>
+							<button
+								type="button"
 								title="Format with clang-format (Shift+Alt+F)"
 								onClick={() => void props.onCppFormat()}
 								class="p-1.5 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-[var(--lw-jade)]"
@@ -94,48 +108,107 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 					</Show>
 				</div>
 
-				{/* Toolchain Badges */}
+				{/* Toolchain Badges & Compiler/Standard Selector */}
 				<Show when={props.cppInfo}>
-					{(info) => (
-						<div class="flex flex-wrap gap-1 text-[10px] font-mono-code">
-							<span
-								class={`px-1.5 py-0.5 rounded border ${
-									info().toolchain.vcvarsPath
-										? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
-										: "border-[var(--lw-border)] text-[var(--lw-muted)]"
-								}`}
-							>
-								{info().toolchain.vcvarsPath ? "MSVC C++23" : "No MSVC"}
-							</span>
-							<span
-								class={`px-1.5 py-0.5 rounded border ${
-									info().hasCMake
-										? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
-										: "border-[var(--lw-border)] text-[var(--lw-muted)]"
-								}`}
-							>
-								{info().hasCMake ? "CMake" : "No CMake"}
-							</span>
-							<span
-								class={`px-1.5 py-0.5 rounded border ${
-									info().toolchain.clangFormatPath
-										? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
-										: "border-[var(--lw-border)] text-[var(--lw-muted)]"
-								}`}
-							>
-								{info().toolchain.clangFormatPath ? "clang-format" : "No fmt"}
-							</span>
-							<span
-								class={`px-1.5 py-0.5 rounded border ${
-									info().toolchain.clangdPath
-										? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
-										: "border-[var(--lw-border)] text-[var(--lw-muted)]"
-								}`}
-							>
-								{info().toolchain.clangdPath ? "clangd" : "Outline+MSVC"}
-							</span>
-						</div>
-					)}
+					{(info) => {
+						const activeComp = () =>
+							info().toolchain.compilers.find(
+								(c) =>
+									c.id ===
+									(props.preferredCompilerId ||
+										info().toolchain.activeCompilerId),
+							) ?? info().toolchain.compilers[0];
+						return (
+							<div class="space-y-1.5">
+								<div class="flex flex-wrap gap-1 text-[10px] font-mono-code">
+									<span
+										title={activeComp()?.cxxPath ?? "No compiler found"}
+										class={`px-1.5 py-0.5 rounded border ${
+											info().toolchain.compilers.length > 0
+												? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
+												: "border-[var(--lw-cinnabar)]/40 text-[var(--lw-cinnabar)]"
+										}`}
+									>
+										{activeComp()?.name ?? "No C++ Compiler"}
+									</span>
+									<span
+										class={`px-1.5 py-0.5 rounded border ${
+											info().hasCMake
+												? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
+												: "border-[var(--lw-border)] text-[var(--lw-muted)]"
+										}`}
+									>
+										{info().hasCMake ? "CMake" : "No CMake"}
+									</span>
+									<span
+										class={`px-1.5 py-0.5 rounded border ${
+											info().toolchain.clangFormatPath
+												? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
+												: "border-[var(--lw-border)] text-[var(--lw-muted)]"
+										}`}
+									>
+										{info().toolchain.clangFormatPath
+											? "clang-format"
+											: "No fmt"}
+									</span>
+									<span
+										class={`px-1.5 py-0.5 rounded border ${
+											info().toolchain.clangdPath
+												? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
+												: "border-[var(--lw-amber)]/40 text-[var(--lw-amber)]"
+										}`}
+									>
+										{info().toolchain.clangdPath
+											? "clangd LSP"
+											: "C++23 Intel"}
+									</span>
+								</div>
+
+								<div class="grid grid-cols-3 gap-1.5">
+									<select
+										aria-label="C++ Compiler Toolchain"
+										value={
+											props.preferredCompilerId ||
+											info().toolchain.activeCompilerId ||
+											""
+										}
+										onChange={(e) =>
+											props.onSelectCompiler(e.currentTarget.value)
+										}
+										class="col-span-2 px-1.5 py-1 text-[11px] rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+									>
+										<Show
+											when={info().toolchain.compilers.length > 0}
+											fallback={<option value="">No Compiler Detected</option>}
+										>
+											<For each={info().toolchain.compilers}>
+												{(comp) => (
+													<option value={comp.id}>
+														{comp.name} ({comp.source}
+														{comp.version ? ` · ${comp.version}` : ""})
+													</option>
+												)}
+											</For>
+										</Show>
+									</select>
+									<select
+										aria-label="C++ Language Standard"
+										value={props.cppStandard}
+										onChange={(e) =>
+											props.onSelectCppStandard(
+												e.currentTarget.value as "c++23" | "c++20" | "c++17",
+											)
+										}
+										class="px-1.5 py-1 text-[11px] font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-jade)]"
+									>
+										<option value="c++23">C++23</option>
+										<option value="c++20">C++20</option>
+										<option value="c++17">C++17</option>
+									</select>
+								</div>
+							</div>
+						);
+					}}
 				</Show>
 
 				{/* Scaffold CMake C++23 Project when no CMakeLists.txt exists */}

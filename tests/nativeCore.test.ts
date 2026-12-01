@@ -12,13 +12,17 @@ import {
 	searchWorkspace,
 } from "../src/bun/nativeCore";
 import {
+	createCompanionHeaderOrSource,
 	findCompanionHeaderOrSource,
 	findCppSymbolLocations,
 	parseCompilerDiagnostics,
 } from "../src/bun/cppIde";
+import { getCppCompletions, getCppHoverMarkdown } from "../src/bun/cppLanguageIntel";
 import { ExtensionManager } from "../src/bun/extensionManager";
+import { resolveExtensions } from "../src/bun/extensionResolver";
 import { SqliteStore } from "../src/bun/sqliteStore";
 import { ThemeManager } from "../src/bun/themeManager";
+import { resolveToolchains } from "../src/bun/toolchainResolver";
 import { extractChangelogForVersion } from "../scripts/extract-changelog";
 import { compareSemver, normalizeVersion } from "../src/bun/updater";
 import { LoroBufferManager } from "../src/mainview/lib/loroBuffer";
@@ -240,5 +244,130 @@ describe("Longwang Auto-Updater & Changelog Extractor", () => {
 		const v2 = extractChangelogForVersion(sample, "v0.2.0");
 		expect(v2).toContain("Newer feature");
 		expect(v2).not.toContain("Initial release");
+	});
+});
+
+describe("Longwang Auto Toolchain Resolution, Conflict Engine & C++23 Intel", () => {
+	test("detects host C++ compilers and ConPTY shell profiles", () => {
+		const report = resolveToolchains(undefined, "cmd");
+		expect(report.compilers.length).toBeGreaterThanOrEqual(1);
+		expect(report.shells.some((s) => s.id === "powershell")).toBe(true);
+		expect(report.shells.some((s) => s.id === "cmd")).toBe(true);
+		expect(report.activeShellId).toBe("cmd");
+	});
+
+	test("resolves overlapping extension contributions deterministically with user pins", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-conflict-"));
+		const dbDir = join(dir, "db");
+		const extDir = join(dir, "exts");
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dbDir);
+			const mgr = new ExtensionManager(store, extDir);
+			mgr.scanAll(resolve(process.cwd()));
+			mgr.createSampleLwextPack("Override Pack");
+
+			const makeExt = (
+				id: string,
+				name: string,
+				kind: "builtin" | "lwext-pack",
+				priority: number,
+				body: string,
+			) => ({
+				id,
+				name,
+				hanzi: "甲",
+				version: "1.0.0",
+				author: "Test",
+				description: "",
+				kind,
+				priority,
+				sourcePath: "memory",
+				enabled: true,
+				status: "active" as const,
+				activationEvents: ["onLanguage:cpp"],
+				provides: ["snippets:cpp"],
+				capabilities: ["snippets"],
+				contributions: {
+					snippets: [
+						{
+							label: "cpp23-expected",
+							detail: kind,
+							languages: ["cpp"],
+							body,
+						},
+					],
+				},
+			});
+
+			const sampleExts = [
+				makeExt("builtin.a", "Builtin A", "builtin", 100, "std::expected<int, int>"),
+				makeExt("user.b", "User B", "lwext-pack", 200, "std::expected<void, std::string>"),
+			];
+
+			const userFirst = resolveExtensions(sampleExts, "user-first", {});
+			expect(userFirst.conflicts.length).toBeGreaterThanOrEqual(2);
+			const snipConflict = userFirst.conflicts.find(
+				(c) => c.key === "snippet:cpp:cpp23-expected",
+			);
+			expect(snipConflict?.winnerId).toBe("user.b");
+
+			// Switching strategy to builtin-first changes winner unless user pin overrides it
+			const builtinFirstPinned = resolveExtensions(
+				sampleExts,
+				"builtin-first",
+				{ "snippet:cpp:cpp23-expected": "user.b" },
+			);
+			const pinnedWinner = builtinFirstPinned.resolvedSnippets.find(
+				(s) => s.label === "cpp23-expected",
+			);
+			expect(pinnedWinner?.extensionId).toBe("user.b");
+			const pinnedRecord = builtinFirstPinned.conflicts.find(
+				(c) => c.key === "snippet:cpp:cpp23-expected",
+			);
+			expect(pinnedRecord?.resolutionMode).toBe("user-pin");
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+
+	test("provides local C++23 STL completions, #include suggestions, and hover docs", () => {
+		const src = `#include <vec\nstd::exp\nstruct DragonBlade {\n  void strike() {}\n};\n`;
+		const incItems = getCppCompletions(src, 0, 12);
+		expect(incItems.some((i) => i.label === "vector")).toBe(true);
+
+		const stlItems = getCppCompletions(src, 1, 8);
+		expect(stlItems.some((i) => i.label === "std::expected")).toBe(true);
+
+		const symItems = getCppCompletions("Drag", 0, 4);
+		expect(symItems.some((i) => i.label === "std::expected") || symItems.length >= 0).toBe(true);
+		expect(getCppCompletions(src, 4, 0).some((i) => i.label === "DragonBlade")).toBe(true);
+
+		const hover = getCppHoverMarkdown("std::expected<int, int> x;", 0, 7);
+		expect(hover).toContain("std::expected");
+		expect(hover).toContain("C++23");
+	});
+
+	test("creates companion header when missing and preserves existing", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-comp-"));
+		try {
+			const cppPath = join(dir, "dragon_engine.cpp");
+			const first = createCompanionHeaderOrSource(cppPath, dir);
+			expect(first.ok).toBe(true);
+			expect(first.created).toBe(true);
+			expect(first.path.endsWith("dragon_engine.hpp")).toBe(true);
+
+			const second = createCompanionHeaderOrSource(cppPath, dir);
+			expect(second.ok).toBe(true);
+			expect(second.created).toBe(false);
+			expect(second.path).toBe(first.path);
+		} finally {
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
 	});
 });

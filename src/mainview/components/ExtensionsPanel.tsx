@@ -4,11 +4,14 @@ import {
 	Play,
 	Plus,
 	RefreshCw,
+	Scale,
 	TerminalSquare,
 } from "lucide-solid";
 import { For, Show, createSignal } from "solid-js";
 import type {
+	ConflictResolutionStrategy,
 	ExtensionLogEntry,
+	ExtensionResolutionSummary,
 	LongwangExtensionRecord,
 } from "../../shared/extensionTypes";
 
@@ -16,7 +19,10 @@ export interface ExtensionsPanelProps {
 	extensions: LongwangExtensionRecord[];
 	logs: ExtensionLogEntry[];
 	userExtDir: string;
+	resolution: ExtensionResolutionSummary;
 	onToggle: (id: string, enabled: boolean) => Promise<void>;
+	onSetStrategy: (strategy: ConflictResolutionStrategy) => Promise<void>;
+	onPinConflictWinner: (conflictKey: string, winnerId: string | null) => Promise<void>;
 	onRun: (id: string) => Promise<{ ok: boolean; output: string }>;
 	onCreateSample: (name: string) => Promise<void>;
 	onRescan: () => Promise<void>;
@@ -86,9 +92,109 @@ export default function ExtensionsPanel(props: ExtensionsPanelProps) {
 						Dir: {props.userExtDir}
 					</div>
 				</Show>
+
+				{/* Conflict Resolution Strategy & Summary */}
+				<div class="pt-1 border-t border-[var(--lw-border)]/70 space-y-1.5">
+					<div class="flex items-center justify-between gap-2">
+						<span class="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--lw-jade)]">
+							<Scale class="w-3 h-3" />
+							Conflict Engine
+						</span>
+						<select
+							aria-label="Extension conflict resolution strategy"
+							value={props.resolution.strategy}
+							onChange={(e) =>
+								void props.onSetStrategy(
+									e.currentTarget.value as ConflictResolutionStrategy,
+								)
+							}
+							class="px-1.5 py-0.5 text-[10.5px] rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+						>
+							<option value="user-first">User Packs First</option>
+							<option value="native-first">Native .dll First</option>
+							<option value="builtin-first">Built-in First</option>
+						</select>
+					</div>
+					<div class="flex items-center justify-between text-[10px] font-mono-code text-[var(--lw-muted)]">
+						<span>
+							{props.resolution.resolvedCommands.length} cmds ·{" "}
+							{props.resolution.resolvedSnippets.length} snippets ·{" "}
+							{Object.keys(props.resolution.resolvedCapabilities).length} caps
+						</span>
+						<span
+							class={
+								props.resolution.conflicts.length > 0
+									? "text-[var(--lw-amber)] font-semibold"
+									: "text-[var(--lw-jade)]"
+							}
+						>
+							{props.resolution.conflicts.length} conflicts
+						</span>
+					</div>
+				</div>
 			</div>
 
 			<div class="flex-1 overflow-y-auto lw-scroll p-2 space-y-2">
+				<Show when={props.resolution.conflicts.length > 0}>
+					<div class="p-2 rounded-lg border border-[var(--lw-amber)]/45 bg-[color-mix(in_srgb,var(--lw-amber)_8%,var(--lw-bg-void))] space-y-2">
+						<div class="text-[10px] uppercase tracking-wider font-semibold text-[var(--lw-amber)]">
+							Resolved Extension Overlaps ({props.resolution.conflicts.length})
+						</div>
+						<For each={props.resolution.conflicts}>
+							{(conflict) => (
+								<div class="p-1.5 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)] space-y-1 text-[10px]">
+									<div class="flex items-center justify-between gap-1 font-mono-code">
+										<span class="text-[var(--lw-text)] truncate" title={conflict.key}>
+											{conflict.key}
+										</span>
+										<Show when={conflict.resolutionMode === "user-pin"}>
+											<button
+												type="button"
+												onClick={() =>
+													void props.onPinConflictWinner(conflict.key, null)
+												}
+												class="px-1.5 py-0.5 rounded border border-[var(--lw-border)] text-[9px] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+											>
+												Reset Pin
+											</button>
+										</Show>
+									</div>
+									<div class="text-[9.5px] text-[var(--lw-muted)] leading-tight">
+										{conflict.reason}
+									</div>
+									<div class="flex flex-wrap gap-1 pt-0.5">
+										<For each={conflict.contenders}>
+											{(contender) => {
+												const isWinner = contender.extensionId === conflict.winnerId;
+												return (
+													<button
+														type="button"
+														onClick={() =>
+															void props.onPinConflictWinner(
+																conflict.key,
+																contender.extensionId,
+															)
+														}
+														class={`px-1.5 py-0.5 rounded border text-[9.5px] font-mono-code transition-colors ${
+															isWinner
+																? "border-[var(--lw-jade)] bg-[color-mix(in_srgb,var(--lw-jade)_18%,transparent)] text-[var(--lw-jade)] font-semibold"
+																: "border-[var(--lw-border)] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+														}`}
+														title={`Pin ${contender.extensionName} as winner for ${conflict.key}`}
+													>
+														{isWinner ? "✓ " : ""}
+														{contender.extensionName} ({contender.kind})
+													</button>
+												);
+											}}
+										</For>
+									</div>
+								</div>
+							)}
+						</For>
+					</div>
+				</Show>
+
 				<For each={props.extensions}>
 					{(ext) => {
 						const runnable =
@@ -108,7 +214,7 @@ export default function ExtensionsPanel(props: ExtensionsPanelProps) {
 											<span class="text-xs font-semibold truncate">{ext.name}</span>
 										</div>
 										<div class="text-[10px] font-mono-code text-[var(--lw-muted)]">
-											{ext.kind} · v{ext.version} · {ext.status}
+											{ext.kind} · v{ext.version} · p{ext.priority} · {ext.status}
 										</div>
 									</div>
 

@@ -109,6 +109,12 @@ export class SqliteStore {
 				updated_at TEXT NOT NULL
 			);
 		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS extension_overrides (
+				conflict_key TEXT PRIMARY KEY,
+				winner_id TEXT NOT NULL
+			);
+		`);
 
 		const countRow = this.db
 			.query("SELECT COUNT(*) as c FROM wren_presets")
@@ -236,6 +242,31 @@ export class SqliteStore {
 				"INSERT INTO extension_states (id, enabled, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
 			)
 			.run(id, enabled ? 1 : 0, new Date().toISOString());
+	}
+
+	getExtensionOverrides(): Record<string, string> {
+		const rows = this.db
+			.query("SELECT conflict_key, winner_id FROM extension_overrides")
+			.all() as Array<{ conflict_key: string; winner_id: string }>;
+		const map: Record<string, string> = {};
+		for (const r of rows) {
+			map[r.conflict_key] = r.winner_id;
+		}
+		return map;
+	}
+
+	setExtensionOverride(conflictKey: string, winnerId: string | null): void {
+		if (!winnerId) {
+			this.db
+				.prepare("DELETE FROM extension_overrides WHERE conflict_key = ?")
+				.run(conflictKey);
+			return;
+		}
+		this.db
+			.prepare(
+				"INSERT INTO extension_overrides (conflict_key, winner_id) VALUES (?, ?) ON CONFLICT(conflict_key) DO UPDATE SET winner_id = excluded.winner_id",
+			)
+			.run(conflictKey, winnerId);
 	}
 
 	close(): void {

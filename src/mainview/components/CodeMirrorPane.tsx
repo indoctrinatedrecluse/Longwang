@@ -34,7 +34,10 @@ import {
 	rectangularSelection,
 } from "@codemirror/view";
 import { createEffect, onCleanup, onMount } from "solid-js";
-import type { LongwangExtensionRecord } from "../../shared/extensionTypes";
+import type {
+	LongwangExtensionRecord,
+	ResolvedSnippetEntry,
+} from "../../shared/extensionTypes";
 import type { LspDiagnostic } from "../../shared/rpcSchema";
 import type { LongwangTheme } from "../../shared/themeTypes";
 import { abyssalHighlightStyle, resolveLanguage } from "../lib/cmLanguage";
@@ -57,6 +60,7 @@ export interface CodeMirrorPaneProps {
 	diagnostics: LspDiagnostic[];
 	activeTheme: LongwangTheme | null;
 	extensions: LongwangExtensionRecord[];
+	resolvedSnippets?: ResolvedSnippetEntry[];
 	wordWrap: boolean;
 	fontSize: number;
 	jumpToLine?: { line: number; col: number; nonce: number } | null;
@@ -89,6 +93,17 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	let suppressUpdate = false;
 
 	function getSnippetCompletions(languageId: string): Completion[] {
+		if (props.resolvedSnippets && props.resolvedSnippets.length > 0) {
+			return props.resolvedSnippets
+				.filter((snip) => snip.languages.includes(languageId))
+				.map((snip) =>
+					snippetCompletion(snip.body, {
+						label: snip.label,
+						detail: `${snip.detail} · ${snip.extensionId}`,
+						type: "snippet",
+					}),
+				);
+		}
 		const activeExts = props.extensions.filter((e) => e.enabled);
 		const out: Completion[] = [];
 		for (const ext of activeExts) {
@@ -108,17 +123,20 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	}
 
 	const completionSource = async (context: CompletionContext) => {
-		const word = context.matchBefore(/[\w$.-]+/);
-		if (!word && !context.explicit) return null;
+		const word = context.matchBefore(/[\w$./:~-]+/);
+		const lineInfo = context.state.doc.lineAt(context.pos);
+		const linePrefix = lineInfo.text.slice(0, context.pos - lineInfo.from);
+		const isIncludeCtx = /#include\s*[<"][^>"]*$/.test(linePrefix);
+		if (!word && !isIncludeCtx && !context.explicit) return null;
 
 		const lang = resolveLanguage(props.filePath).languageId;
-		const lineInfo = context.state.doc.lineAt(context.pos);
 		const [{ items }, snippets] = await Promise.all([
 			hostRpc.lspCompletion({
 				languageId: lang,
 				filePath: props.filePath,
 				line: lineInfo.number - 1,
 				character: context.pos - lineInfo.from,
+				text: context.state.doc.toString(),
 			}),
 			Promise.resolve(getSnippetCompletions(lang)),
 		]);
@@ -145,6 +163,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 			filePath: props.filePath,
 			line: lineInfo.number - 1,
 			character: pos - lineInfo.from,
+			text: editorView.state.doc.toString(),
 		});
 		if (!md) return null;
 		return {

@@ -19,7 +19,9 @@ import {
 } from "lucide-solid";
 import { For, Show, createEffect, createSignal } from "solid-js";
 import type {
+	ConflictResolutionStrategy,
 	ExtensionLogEntry,
+	ExtensionResolutionSummary,
 	LongwangExtensionRecord,
 } from "../../shared/extensionTypes";
 import type {
@@ -65,6 +67,9 @@ export interface SidebarProps {
 	extensions: LongwangExtensionRecord[];
 	extensionLogs: ExtensionLogEntry[];
 	userExtDir: string;
+	extensionResolution: ExtensionResolutionSummary;
+	preferredCompilerId: string;
+	cppStandard: "c++23" | "c++20" | "c++17";
 	themes: LongwangTheme[];
 	activeThemeId: string;
 	themesDir: string;
@@ -79,8 +84,11 @@ export interface SidebarProps {
 		useRegex: boolean,
 	) => Promise<SearchResult>;
 	onRunWren: (script: string) => Promise<WrenEvalResult>;
+	onSaveWrenPreset: (name: string, script: string) => Promise<void>;
 	onCreateSnapshot: (label: string) => Promise<void>;
 	onRestoreSnapshot: (snapshot: CrdtSnapshotRecord) => void;
+	onSelectCompiler: (compilerId: string) => void;
+	onSelectCppStandard: (std: "c++23" | "c++20" | "c++17") => void;
 	onCppBuild: (
 		config: "Debug" | "Release" | "RelWithDebInfo",
 		target?: string,
@@ -90,6 +98,7 @@ export interface SidebarProps {
 	onCppRunSingle: () => Promise<void>;
 	onCppFormat: () => Promise<void>;
 	onCppSwitchCompanion: () => Promise<void>;
+	onCppCreateCompanion: () => Promise<void>;
 	onCppScaffold: (projectName: string) => Promise<void>;
 	onWriteClangFormat: (
 		style: "LLVM" | "Google" | "Chromium" | "Microsoft",
@@ -97,6 +106,8 @@ export interface SidebarProps {
 	onSearchCppSymbol: (symbol: string) => Promise<CppSymbolLocation[]>;
 	onRunExecutableInPty: (exePath: string, args: string) => Promise<void>;
 	onToggleExtension: (id: string, enabled: boolean) => Promise<void>;
+	onSetExtensionStrategy: (strategy: ConflictResolutionStrategy) => Promise<void>;
+	onPinExtensionConflict: (conflictKey: string, winnerId: string | null) => Promise<void>;
 	onRunExtension: (id: string) => Promise<{ ok: boolean; output: string }>;
 	onCreateSampleExtension: (name: string) => Promise<void>;
 	onRescanExtensions: () => Promise<void>;
@@ -126,6 +137,7 @@ export default function Sidebar(props: SidebarProps) {
 
 	// Wren state
 	const [wrenScript, setWrenScript] = createSignal("");
+	const [wrenPresetName, setWrenPresetName] = createSignal("");
 	const [wrenResult, setWrenResult] = createSignal<WrenEvalResult | null>(null);
 	const [wrenRunning, setWrenRunning] = createSignal(false);
 
@@ -373,6 +385,10 @@ export default function Sidebar(props: SidebarProps) {
 						cppOutline={props.cppOutline}
 						cppBuildResult={props.cppBuildResult}
 						cppBuilding={props.cppBuilding}
+						preferredCompilerId={props.preferredCompilerId}
+						onSelectCompiler={props.onSelectCompiler}
+						cppStandard={props.cppStandard}
+						onSelectCppStandard={props.onSelectCppStandard}
 						onOpenFile={props.onOpenFile}
 						onCppBuild={props.onCppBuild}
 						onCppClean={props.onCppClean}
@@ -380,6 +396,7 @@ export default function Sidebar(props: SidebarProps) {
 						onCppRunSingle={props.onCppRunSingle}
 						onCppFormat={props.onCppFormat}
 						onCppSwitchCompanion={props.onCppSwitchCompanion}
+						onCppCreateCompanion={props.onCppCreateCompanion}
 						onCppScaffold={props.onCppScaffold}
 						onWriteClangFormat={props.onWriteClangFormat}
 						onSearchCppSymbol={props.onSearchCppSymbol}
@@ -514,6 +531,32 @@ export default function Sidebar(props: SidebarProps) {
 								{(p) => <option value={p.id}>{p.name}</option>}
 							</For>
 						</select>
+						<form
+							onSubmit={(e) => {
+								e.preventDefault();
+								const name = wrenPresetName().trim();
+								if (!name || !wrenScript().trim()) return;
+								void props.onSaveWrenPreset(name, wrenScript()).then(() => {
+									setWrenPresetName("");
+								});
+							}}
+							class="flex gap-1.5"
+						>
+							<input
+								type="text"
+								value={wrenPresetName()}
+								onInput={(e) => setWrenPresetName(e.currentTarget.value)}
+								placeholder="Save preset name..."
+								aria-label="New Wren preset name"
+								class="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+							/>
+							<button
+								type="submit"
+								class="px-2 py-1 text-xs rounded border border-[var(--lw-amber)]/50 text-[var(--lw-amber)] hover:bg-[var(--lw-bg-elevated)] shrink-0"
+							>
+								Save
+							</button>
+						</form>
 					</div>
 					<div class="flex-1 flex flex-col p-2.5 gap-2 min-h-0">
 						<textarea
@@ -646,7 +689,10 @@ export default function Sidebar(props: SidebarProps) {
 						extensions={props.extensions}
 						logs={props.extensionLogs}
 						userExtDir={props.userExtDir}
+						resolution={props.extensionResolution}
 						onToggle={props.onToggleExtension}
+						onSetStrategy={props.onSetExtensionStrategy}
+						onPinConflictWinner={props.onPinExtensionConflict}
 						onRun={props.onRunExtension}
 						onCreateSample={props.onCreateSampleExtension}
 						onRescan={props.onRescanExtensions}

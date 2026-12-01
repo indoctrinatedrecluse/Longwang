@@ -1,6 +1,6 @@
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { LspCompletionItem, LspDiagnostic } from "../shared/rpcSchema";
-import { detectCppToolchain } from "./cppIde";
+import { resolveToolchains } from "./toolchainResolver";
 
 interface LspServerSpec {
 	command: string;
@@ -89,7 +89,7 @@ export class LspManager {
 			}
 		}
 		if (!resolvedCmd && (normalizedLang === "cpp" || normalizedLang === "c")) {
-			const tc = detectCppToolchain();
+			const tc = resolveToolchains();
 			if (tc.clangdPath) {
 				resolvedCmd = { command: tc.clangdPath, args: [] };
 			}

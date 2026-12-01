@@ -1,11 +1,15 @@
 import { AlertTriangle, RotateCcw, Terminal as TerminalIcon, Trash2, X } from "lucide-solid";
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import type { LspDiagnostic } from "../../shared/rpcSchema";
+import type { ResolvedShell } from "../../shared/toolchainTypes";
 import { hostRpc, onPtyExit, onPtyOutput } from "../lib/rpcClient";
 
 export interface TerminalPanelProps {
 	workspaceRoot: string;
 	diagnosticsMap: Record<string, LspDiagnostic[]>;
+	shells: ResolvedShell[];
+	selectedShellId: string;
+	onSelectShell: (shellId: string) => void;
 	onJumpToDiagnostic: (filePath: string, line: number, col: number) => void;
 	onClose: () => void;
 }
@@ -30,16 +34,23 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 	const [histIdx, setHistIdx] = createSignal(-1);
 	let scrollEl!: HTMLPreElement;
 
-	async function spawnPty() {
+	async function spawnPty(overrideShellId?: string) {
 		const prev = ptyId();
 		if (prev !== null) {
 			await hostRpc.ptyClose({ ptyId: prev });
 		}
-		setOutputText("");
+		const targetShellId = overrideShellId ?? (props.selectedShellId || undefined);
+		const shellInfo = props.shells.find((s) => s.id === targetShellId);
+		setOutputText(
+			shellInfo
+				? `[ConPTY] Spawning ${shellInfo.name} (${shellInfo.source})...\n`
+				: "",
+		);
 		const res = await hostRpc.ptySpawn({
 			cwd: props.workspaceRoot,
 			cols: 110,
 			rows: 24,
+			shellId: targetShellId,
 		});
 		if (res.ok) {
 			setPtyId(res.ptyId);
@@ -169,8 +180,33 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 					</button>
 				</div>
 
-				<div class="flex items-center gap-1">
+				<div class="flex items-center gap-1.5">
 					<Show when={panelTab() === "terminal"}>
+						<select
+							aria-label="ConPTY Shell Profile"
+							value={props.selectedShellId}
+							onChange={(e) => {
+								const sid = e.currentTarget.value;
+								props.onSelectShell(sid);
+								void spawnPty(sid);
+							}}
+							class="px-1.5 py-0.5 text-[11px] rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+						>
+							<Show
+								when={props.shells.length > 0}
+								fallback={
+									<option value="powershell">Windows PowerShell (fallback)</option>
+								}
+							>
+								<For each={props.shells}>
+									{(sh) => (
+										<option value={sh.id}>
+											{sh.name} ({sh.source})
+										</option>
+									)}
+								</For>
+							</Show>
+						</select>
 						<button
 							type="button"
 							title="Clear Terminal"

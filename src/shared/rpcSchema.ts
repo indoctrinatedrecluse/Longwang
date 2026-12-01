@@ -1,9 +1,12 @@
 import type { ElectrobunRPCSchema } from "electrobun/main";
 import type {
+	ConflictResolutionStrategy,
 	ExtensionLogEntry,
+	ExtensionResolutionSummary,
 	LongwangExtensionRecord,
 } from "./extensionTypes";
 import type { LongwangTheme } from "./themeTypes";
+import type { ToolchainResolutionReport } from "./toolchainTypes";
 import type {
 	UpdateAssetInfo,
 	UpdateCheckResult,
@@ -98,19 +101,8 @@ export interface CppOutlineResult {
 	symbols: CppSymbolItem[];
 }
 
-export interface CppToolchainInfo {
-	vsPath: string | null;
-	vcvarsPath: string | null;
-	cmakePath: string | null;
-	ninjaPath: string | null;
-	ctestPath: string | null;
-	clangFormatPath: string | null;
-	clangdPath: string | null;
-	gppPath: string | null;
-}
-
 export interface CppProjectInfo {
-	toolchain: CppToolchainInfo;
+	toolchain: ToolchainResolutionReport;
 	cmakeRoot: string | null;
 	buildDir: string | null;
 	hasCMake: boolean;
@@ -239,7 +231,13 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				response: { ok: boolean };
 			};
 			ptySpawn: {
-				params: { cwd: string; cols: number; rows: number; shellCmd?: string };
+				params: {
+					cwd: string;
+					cols: number;
+					rows: number;
+					shellCmd?: string;
+					shellId?: string;
+				};
 				response: { ok: boolean; ptyId: number; error?: string };
 			};
 			ptyWrite: {
@@ -274,6 +272,7 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					filePath: string;
 					line: number;
 					character: number;
+					text?: string;
 				};
 				response: { items: LspCompletionItem[] };
 			};
@@ -283,11 +282,23 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					filePath: string;
 					line: number;
 					character: number;
+					text?: string;
 				};
 				response: { markdown: string | null };
 			};
+			toolchainResolve: {
+				params: {
+					preferredCompilerId?: string;
+					preferredShellId?: string;
+				};
+				response: ToolchainResolutionReport;
+			};
 			cppInspect: {
-				params: { rootPath: string };
+				params: {
+					rootPath: string;
+					preferredCompilerId?: string;
+					preferredShellId?: string;
+				};
 				response: CppProjectInfo;
 			};
 			cppOutline: {
@@ -299,6 +310,7 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					rootPath: string;
 					config: "Debug" | "Release" | "RelWithDebInfo";
 					target?: string;
+					preferredCompilerId?: string;
 				};
 				response: CppBuildResult;
 			};
@@ -307,7 +319,11 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				response: CppBuildResult;
 			};
 			cppRunSingle: {
-				params: { filePath: string };
+				params: {
+					filePath: string;
+					preferredCompilerId?: string;
+					cppStandard?: "c++23" | "c++20" | "c++17";
+				};
 				response: CppBuildResult;
 			};
 			cppFormat: {
@@ -317,6 +333,10 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 			cppSwitchCompanion: {
 				params: { filePath: string; rootPath: string };
 				response: { companionPath: string | null };
+			};
+			cppCreateCompanion: {
+				params: { filePath: string; rootPath: string };
+				response: { ok: boolean; path: string; created: boolean };
 			};
 			cppClean: {
 				params: { rootPath: string };
@@ -351,6 +371,7 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					extensions: LongwangExtensionRecord[];
 					logs: ExtensionLogEntry[];
 					userExtDir: string;
+					resolution: ExtensionResolutionSummary;
 				};
 			};
 			extToggle: {
@@ -358,6 +379,23 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				response: {
 					extensions: LongwangExtensionRecord[];
 					logs: ExtensionLogEntry[];
+					resolution: ExtensionResolutionSummary;
+				};
+			};
+			extSetStrategy: {
+				params: { strategy: ConflictResolutionStrategy };
+				response: {
+					extensions: LongwangExtensionRecord[];
+					logs: ExtensionLogEntry[];
+					resolution: ExtensionResolutionSummary;
+				};
+			};
+			extPinConflict: {
+				params: { conflictKey: string; winnerId: string | null };
+				response: {
+					extensions: LongwangExtensionRecord[];
+					logs: ExtensionLogEntry[];
+					resolution: ExtensionResolutionSummary;
 				};
 			};
 			extRun: {
@@ -371,6 +409,7 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					filePath: string;
 					extensions: LongwangExtensionRecord[];
 					logs: ExtensionLogEntry[];
+					resolution: ExtensionResolutionSummary;
 				};
 			};
 			themeList: {

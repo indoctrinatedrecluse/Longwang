@@ -27,6 +27,7 @@ import {
 	buildCppWorkspace,
 	cleanCppWorkspace,
 	compileAndRunSingleCpp,
+	createCompanionHeaderOrSource,
 	findCompanionHeaderOrSource,
 	findCppSymbolLocations,
 	formatCppSource,
@@ -36,6 +37,7 @@ import {
 	scaffoldCpp23Project,
 	writeClangFormatConfig,
 } from "./cppIde";
+import { getCppCompletions, getCppHoverMarkdown } from "./cppLanguageIntel";
 import { ExtensionManager } from "./extensionManager";
 import { LspManager } from "./lspClient";
 import {
@@ -49,6 +51,7 @@ import {
 } from "./nativeCore";
 import { SqliteStore } from "./sqliteStore";
 import { ThemeManager } from "./themeManager";
+import { resolveToolchains } from "./toolchainResolver";
 
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
@@ -326,13 +329,22 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return { ok: true };
 			},
 
-			ptySpawn: ({ cwd, cols, rows, shellCmd }) => {
+			ptySpawn: ({ cwd, cols, rows, shellCmd, shellId }) => {
 				try {
+					let resolvedCmd = shellCmd;
+					if (!resolvedCmd) {
+						const report = resolveToolchains(undefined, shellId);
+						const chosen =
+							report.shells.find(
+								(s) => s.id === (shellId ?? report.activeShellId),
+							) ?? report.shells[0];
+						resolvedCmd = chosen?.commandLine || "powershell.exe -NoLogo";
+					}
 					const term = NativeConPty.spawn(
 						cwd || workspaceRoot || process.cwd(),
 						cols,
 						rows,
-						shellCmd || "powershell.exe -NoLogo",
+						resolvedCmd,
 					);
 					const ptyId = nextPtyId++;
 					ptySessions.set(ptyId, term);
@@ -387,36 +399,78 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return { ok };
 			},
 
-			lspCompletion: async ({ languageId, filePath, line, character }) => {
+			lspCompletion: async ({ languageId, filePath, line, character, text }) => {
 				const items = await lspManager.completion(
 					languageId,
 					filePath,
 					line,
 					character,
 				);
+				if (items.length > 0) {
+					return { items };
+				}
+				if (languageId === "cpp" || languageId === "c") {
+					const bufText =
+						text ??
+						pieceTables.get(filePath)?.getAllText() ??
+						(existsSync(filePath) ? readFileSync(filePath, "utf8") : "");
+					return {
+						items: getCppCompletions(
+							bufText,
+							line,
+							character,
+							workspaceRoot ?? undefined,
+						),
+					};
+				}
 				return { items };
 			},
 
-			lspHover: async ({ languageId, filePath, line, character }) => {
+			lspHover: async ({ languageId, filePath, line, character, text }) => {
 				const markdown = await lspManager.hover(
 					languageId,
 					filePath,
 					line,
 					character,
 				);
+				if (markdown) {
+					return { markdown };
+				}
+				if (languageId === "cpp" || languageId === "c") {
+					const bufText =
+						text ??
+						pieceTables.get(filePath)?.getAllText() ??
+						(existsSync(filePath) ? readFileSync(filePath, "utf8") : "");
+					return {
+						markdown: getCppHoverMarkdown(bufText, line, character),
+					};
+				}
 				return { markdown };
 			},
 
-			cppInspect: ({ rootPath }) => {
-				return inspectCppWorkspace(rootPath);
+			toolchainResolve: ({ preferredCompilerId, preferredShellId }) => {
+				return resolveToolchains(preferredCompilerId, preferredShellId);
+			},
+
+			cppInspect: ({ rootPath, preferredCompilerId, preferredShellId }) => {
+				return inspectCppWorkspace(
+					rootPath,
+					preferredCompilerId,
+					preferredShellId,
+				);
 			},
 
 			cppOutline: ({ source }) => {
 				return getCppOutline(source);
 			},
 
-			cppBuild: async ({ rootPath, config, target }) => {
-				const res = await buildCppWorkspace(rootPath, config, target);
+			cppBuild: async ({ rootPath, config, target, preferredCompilerId }) => {
+				const res = await buildCppWorkspace(
+					rootPath,
+					config,
+					target,
+					preferredCompilerId,
+				);
 				const grouped = groupCppDiagnosticsByFile(res.diagnostics);
 				for (const [fp, diagnostics] of Object.entries(grouped)) {
 					try {
@@ -430,8 +484,12 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return runCppCTests(rootPath);
 			},
 
-			cppRunSingle: async ({ filePath }) => {
-				const res = await compileAndRunSingleCpp(filePath);
+			cppRunSingle: async ({ filePath, preferredCompilerId, cppStandard }) => {
+				const res = await compileAndRunSingleCpp(
+					filePath,
+					preferredCompilerId,
+					cppStandard,
+				);
 				const grouped = groupCppDiagnosticsByFile(res.diagnostics);
 				for (const [fp, diagnostics] of Object.entries(grouped)) {
 					try {
@@ -449,6 +507,10 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return {
 					companionPath: findCompanionHeaderOrSource(filePath, rootPath),
 				};
+			},
+
+			cppCreateCompanion: ({ filePath, rootPath }) => {
+				return createCompanionHeaderOrSource(filePath, rootPath);
 			},
 
 			cppClean: ({ rootPath }) => {
@@ -512,6 +574,14 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 
 			extToggle: ({ id, enabled }) => {
 				return extensionManager.setEnabled(id, enabled);
+			},
+
+			extSetStrategy: ({ strategy }) => {
+				return extensionManager.setStrategy(strategy);
+			},
+
+			extPinConflict: ({ conflictKey, winnerId }) => {
+				return extensionManager.pinConflictWinner(conflictKey, winnerId);
 			},
 
 			extRun: ({ id, bufferText, commandId }) => {

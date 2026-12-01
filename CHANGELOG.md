@@ -2,6 +2,23 @@
 
 All notable changes to **Longwang (龍王)** are documented in this file.
 
+## [0.2.0] - 2026-12-01
+
+### Added
+- **Auto Compiler & Terminal Resolution Engine (`toolchainResolver.ts`)**:
+  - Scans `PATH` plus common Windows fallback locations (`vswhere`, Visual Studio, LLVM, `C:\MinGW`, MSYS2, Cygwin, TDM-GCC) to resolve **MSVC (`vcvars64`)**, **Clang++ (`clang++`)**, **MinGW/GCC (`g++`)**, **CMake**, **Ninja**, **CTest**, **`clang-format`**, **`clangd`**, and **GDB/LLDB** with version telemetry.
+  - Auto-detects interactive ConPTY shell profiles (**PowerShell 7 `pwsh`**, **Windows PowerShell**, **Command Prompt `cmd.exe`**, **Git Bash**, **MSYS2 Bash**, **Cygwin Bash**, **WSL**) and exposes a live Shell Profile switcher in the terminal bar and Command Palette.
+  - Added C++ compiler selector (`MSVC` / `Clang++` / `MinGW g++`) and C++ standard selector (`C++23` / `C++20` / `C++17`) inside Dragon Kiln.
+- **Modular Extension Separation & Conflict Resolution Engine (`extensionResolver.ts`)**:
+  - Separated built-in extension packs cleanly (`cpp-dragon-kiln`, `cpp-snippets-pro`, `polyglot-snippets`, `wren-oracles`, `night-pearl-crdt`, `four-seas-conpty`) alongside `.lwext.json` and native `.dll` plugins (`dragon_metrics_ext.dll`).
+  - Deterministic conflict resolution across overlapping `capability`, `command`, `snippet`, and `keybinding` contributions with configurable priority strategies (`user-first`, `native-first`, `builtin-first`) and SQLite-persisted per-conflict user pin overrides in the Extension Manager & Modal.
+  - Conflict-resolved extension commands and snippets now populate the Unified Command Palette and CodeMirror 6 autocomplete dynamically.
+- **Enhanced C++23 Language Intelligence & Snippets (`cppLanguageIntel.ts`)**:
+  - Local C++23 STL (`<expected>`, `std::print`, `std::jthread`, `std::mdspan`, `std::ranges`, `<flat_map>`), `#include <...>` / `"..."` header completion, and live workspace/buffer hover documentation fallback whenever `clangd` is absent.
+  - Added 10 C++23 IDE snippets (`cpp23-expected`, `cpp23-print`, `cpp23-jthread`, `cpp23-concept`, `cpp23-rule5`, `cpp23-raii`, `cpp23-namespace`, `cpp23-bench`, `cpp23-cmake`, etc.) and companion `.hpp` / `.cpp` creation (`Create Companion Header/Source`).
+- **Full Feature Wiring**:
+  - Wired inline **Save Wren Preset** directly to `bun:sqlite` inside the Wren Oracles sidebar.
+
 ## [0.1.0] - 2026-12-01
 
 ### Highlights

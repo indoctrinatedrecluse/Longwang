@@ -12,86 +12,11 @@ import type {
 	CppDiagnosticItem,
 	CppProjectInfo,
 	CppSymbolLocation,
-	CppToolchainInfo,
 	LspDiagnostic,
 } from "../shared/rpcSchema";
+import type { ResolvedCompiler } from "../shared/toolchainTypes";
 import { getCppOutline, listWorkspaceFiles } from "./nativeCore";
-
-function findVsInstallPath(): string | null {
-	const vswhere =
-		"C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe";
-	if (!existsSync(vswhere)) return null;
-	try {
-		const res = Bun.spawnSync([
-			vswhere,
-			"-latest",
-			"-property",
-			"installationPath",
-		]);
-		const out = res.stdout.toString().trim();
-		return out.length > 0 && existsSync(out) ? out : null;
-	} catch {
-		return null;
-	}
-}
-
-export function detectCppToolchain(): CppToolchainInfo {
-	const vsPath = findVsInstallPath();
-	let cmakePath = Bun.which("cmake");
-	let ninjaPath = Bun.which("ninja");
-	let ctestPath = Bun.which("ctest");
-	let clangFormatPath = Bun.which("clang-format");
-	let clangdPath = Bun.which("clangd");
-	let vcvarsPath: string | null = null;
-	const gppPath = Bun.which("g++");
-
-	if (vsPath) {
-		const vc = join(vsPath, "VC\\Auxiliary\\Build\\vcvars64.bat");
-		if (existsSync(vc)) vcvarsPath = vc;
-
-		const vsCmake = join(
-			vsPath,
-			"Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe",
-		);
-		if (!cmakePath && existsSync(vsCmake)) cmakePath = vsCmake;
-
-		const vsCtest = join(
-			vsPath,
-			"Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\ctest.exe",
-		);
-		if (!ctestPath && existsSync(vsCtest)) ctestPath = vsCtest;
-
-		const vsNinja = join(
-			vsPath,
-			"Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja\\ninja.exe",
-		);
-		if (!ninjaPath && existsSync(vsNinja)) ninjaPath = vsNinja;
-
-		const vsClangFormat = join(
-			vsPath,
-			"VC\\Tools\\Llvm\\x64\\bin\\clang-format.exe",
-		);
-		if (!clangFormatPath && existsSync(vsClangFormat)) {
-			clangFormatPath = vsClangFormat;
-		}
-
-		const vsClangd = join(vsPath, "VC\\Tools\\Llvm\\x64\\bin\\clangd.exe");
-		if (!clangdPath && existsSync(vsClangd)) {
-			clangdPath = vsClangd;
-		}
-	}
-
-	return {
-		vsPath,
-		vcvarsPath,
-		cmakePath,
-		ninjaPath,
-		ctestPath,
-		clangFormatPath,
-		clangdPath,
-		gppPath,
-	};
-}
+import { resolveToolchains } from "./toolchainResolver";
 
 function findCMakeRoot(workspaceRoot: string): string | null {
 	const direct = join(workspaceRoot, "CMakeLists.txt");
@@ -135,8 +60,12 @@ function findExecutablesInBuild(buildDir: string): string[] {
 	return results;
 }
 
-export function inspectCppWorkspace(workspaceRoot: string): CppProjectInfo {
-	const toolchain = detectCppToolchain();
+export function inspectCppWorkspace(
+	workspaceRoot: string,
+	preferredCompilerId?: string,
+	preferredShellId?: string,
+): CppProjectInfo {
+	const resolution = resolveToolchains(preferredCompilerId, preferredShellId);
 	const cmakeRoot = findCMakeRoot(workspaceRoot);
 	const buildDir = cmakeRoot ? join(cmakeRoot, "build") : null;
 	const parsed = cmakeRoot
@@ -148,7 +77,7 @@ export function inspectCppWorkspace(workspaceRoot: string): CppProjectInfo {
 		(buildDir ? existsSync(join(buildDir, "compile_commands.json")) : false);
 
 	return {
-		toolchain,
+		toolchain: resolution,
 		cmakeRoot,
 		buildDir,
 		hasCMake: cmakeRoot !== null,
@@ -167,7 +96,6 @@ export function parseCompilerDiagnostics(
 	const items: CppDiagnosticItem[] = [];
 	const seen = new Set<string>();
 
-	// MSVC format: D:\path\file.cpp(69,12): error C2653: message
 	const msvcRe =
 		/^([A-Za-z]:[^(\r\n]+|[^(\r\n]+)\((\d+)(?:,(\d+))?\)\s*:\s*(fatal error|error|warning|note)\s*([A-Z]*\d*)\s*:\s*(.+)$/gm;
 	let m: RegExpExecArray | null;
@@ -191,7 +119,6 @@ export function parseCompilerDiagnostics(
 		}
 	}
 
-	// Clang / GCC format: file.cpp:69:12: error: message
 	const gccRe =
 		/^([A-Za-z]:[^:\r\n]+|[^:\r\n]+\.(?:c|cc|cpp|cxx|h|hpp|hxx)):(\d+):(\d+):\s*(fatal error|error|warning|note):\s*(.+)$/gm;
 	while ((m = gccRe.exec(output)) !== null) {
@@ -234,13 +161,13 @@ export function groupCppDiagnosticsByFile(
 	return map;
 }
 
-async function runInVcEnv(cmdLine: string, cwd: string): Promise<{
-	exitCode: number;
-	output: string;
-}> {
-	const tc = detectCppToolchain();
-	const wrapped = tc.vcvarsPath
-		? `call "${tc.vcvarsPath}" > nul && ${cmdLine}`
+async function runCommandInEnv(
+	cmdLine: string,
+	cwd: string,
+	vcvarsPath?: string | null,
+): Promise<{ exitCode: number; output: string }> {
+	const wrapped = vcvarsPath
+		? `call "${vcvarsPath}" > nul && ${cmdLine}`
 		: cmdLine;
 	const proc = Bun.spawn(["cmd.exe", "/c", wrapped], {
 		cwd,
@@ -258,14 +185,28 @@ async function runInVcEnv(cmdLine: string, cwd: string): Promise<{
 	};
 }
 
+function pickCompiler(
+	preferredId?: string,
+): { compiler: ResolvedCompiler | null; resolution: ReturnType<typeof resolveToolchains> } {
+	const resolution = resolveToolchains(preferredId);
+	const compiler =
+		resolution.compilers.find((c) => c.id === resolution.activeCompilerId) ??
+		resolution.compilers[0] ??
+		null;
+	return { compiler, resolution };
+}
+
 export async function buildCppWorkspace(
 	workspaceRoot: string,
 	config: "Debug" | "Release" | "RelWithDebInfo",
 	target?: string,
+	preferredCompilerId?: string,
 ): Promise<CppBuildResult> {
 	const t0 = performance.now();
-	const info = inspectCppWorkspace(workspaceRoot);
-	if (!info.cmakeRoot || !info.buildDir || !info.toolchain.cmakePath) {
+	const info = inspectCppWorkspace(workspaceRoot, preferredCompilerId);
+	const { compiler, resolution } = pickCompiler(preferredCompilerId);
+
+	if (!info.cmakeRoot || !info.buildDir || !resolution.cmakePath) {
 		return {
 			ok: false,
 			exitCode: 1,
@@ -276,20 +217,38 @@ export async function buildCppWorkspace(
 		};
 	}
 
-	const cmake = info.toolchain.cmakePath;
-	const ninjaFlag = info.toolchain.ninjaPath
-		? `-G Ninja -DCMAKE_MAKE_PROGRAM="${info.toolchain.ninjaPath}"`
-		: "";
+	const cmake = resolution.cmakePath;
+	const generatorFlags: string[] = [];
+	if (resolution.ninjaPath) {
+		generatorFlags.push(
+			`-G Ninja`,
+			`-DCMAKE_MAKE_PROGRAM="${resolution.ninjaPath}"`,
+		);
+	} else if (compiler?.kind === "mingw" && resolution.makePath) {
+		generatorFlags.push(
+			`-G "MinGW Makefiles"`,
+			`-DCMAKE_MAKE_PROGRAM="${resolution.makePath}"`,
+		);
+	}
+
+	const compilerFlags: string[] = [];
+	if (compiler && compiler.kind !== "msvc") {
+		compilerFlags.push(`-DCMAKE_CXX_COMPILER="${compiler.cxxPath}"`);
+		if (compiler.cPath) {
+			compilerFlags.push(`-DCMAKE_C_COMPILER="${compiler.cPath}"`);
+		}
+	}
+
 	const targetFlag = target ? `--target ${target}` : "";
+	const vcvars = compiler?.kind === "msvc" ? compiler.vcvarsPath : null;
 
 	const cmd = [
-		`"${cmake}" -S "${info.cmakeRoot}" -B "${info.buildDir}" ${ninjaFlag} -DCMAKE_BUILD_TYPE=${config} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`,
+		`"${cmake}" -S "${info.cmakeRoot}" -B "${info.buildDir}" ${generatorFlags.join(" ")} ${compilerFlags.join(" ")} -DCMAKE_BUILD_TYPE=${config} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`,
 		`"${cmake}" --build "${info.buildDir}" --config ${config} ${targetFlag}`,
 	].join(" && ");
 
-	const { exitCode, output } = await runInVcEnv(cmd, info.cmakeRoot);
+	const { exitCode, output } = await runCommandInEnv(cmd, info.cmakeRoot, vcvars);
 
-	// Mirror compile_commands.json to workspaceRoot for clangd discovery
 	const ccSrc = join(info.buildDir, "compile_commands.json");
 	const ccDest = join(workspaceRoot, "compile_commands.json");
 	if (existsSync(ccSrc) && ccSrc !== ccDest) {
@@ -324,7 +283,7 @@ export async function runCppCTests(
 			executables: [],
 		};
 	}
-	const { exitCode, output } = await runInVcEnv(
+	const { exitCode, output } = await runCommandInEnv(
 		`"${info.toolchain.ctestPath}" --test-dir "${info.buildDir}" --output-on-failure`,
 		info.cmakeRoot ?? workspaceRoot,
 	);
@@ -340,32 +299,47 @@ export async function runCppCTests(
 
 export async function compileAndRunSingleCpp(
 	filePath: string,
+	preferredCompilerId?: string,
+	cppStandard: "c++23" | "c++20" | "c++17" = "c++23",
 ): Promise<CppBuildResult> {
 	const t0 = performance.now();
-	const tc = detectCppToolchain();
+	const { compiler } = pickCompiler(preferredCompilerId);
+	if (!compiler) {
+		return {
+			ok: false,
+			exitCode: 1,
+			elapsedMs: 0,
+			output: "No C/C++ compiler found (checked PATH, Visual Studio, LLVM, MinGW, MSYS2, Cygwin).",
+			diagnostics: [],
+			executables: [],
+		};
+	}
+
 	const dir = dirname(filePath);
 	const base = basename(filePath, extname(filePath));
 	const outExe = join(dir, `${base}.longwang.exe`);
 	const isC = extname(filePath).toLowerCase() === ".c";
 
 	let cmd: string;
-	if (tc.vcvarsPath) {
-		const stdFlag = isC ? "/std:c17" : "/std:c++latest /EHsc";
+	let vcvars: string | null | undefined = null;
+
+	if (compiler.kind === "msvc") {
+		const msvcStd =
+			cppStandard === "c++23"
+				? "/std:c++latest"
+				: cppStandard === "c++20"
+					? "/std:c++20"
+					: "/std:c++17";
+		const stdFlag = isC ? "/std:c17" : `${msvcStd} /EHsc`;
 		cmd = `cl.exe /nologo ${stdFlag} /W4 /utf-8 "${filePath}" /Fe:"${outExe}" && "${outExe}"`;
-	} else if (tc.gppPath) {
-		cmd = `"${tc.gppPath}" -std=c++23 -Wall -Wextra "${filePath}" -o "${outExe}" && "${outExe}"`;
+		vcvars = compiler.vcvarsPath;
 	} else {
-		return {
-			ok: false,
-			exitCode: 1,
-			elapsedMs: 0,
-			output: "Neither MSVC (vcvars64.bat) nor g++ was found.",
-			diagnostics: [],
-			executables: [],
-		};
+		const driver = isC && compiler.cPath ? compiler.cPath : compiler.cxxPath;
+		const stdFlag = isC ? "-std=c17" : `-std=${cppStandard}`;
+		cmd = `"${driver}" ${stdFlag} -Wall -Wextra "${filePath}" -o "${outExe}" && "${outExe}"`;
 	}
 
-	const { exitCode, output } = await runInVcEnv(cmd, dir);
+	const { exitCode, output } = await runCommandInEnv(cmd, dir, vcvars);
 	return {
 		ok: exitCode === 0,
 		exitCode,
@@ -381,7 +355,7 @@ export async function formatCppSource(
 	source: string,
 	workspaceRoot: string,
 ): Promise<{ ok: boolean; formatted: string; error?: string }> {
-	const tc = detectCppToolchain();
+	const tc = resolveToolchains();
 	if (!tc.clangFormatPath) {
 		return {
 			ok: false,
@@ -453,6 +427,30 @@ export function findCompanionHeaderOrSource(
 	return null;
 }
 
+export function createCompanionHeaderOrSource(
+	filePath: string,
+	workspaceRoot: string,
+): { ok: boolean; path: string; created: boolean } {
+	const existing = findCompanionHeaderOrSource(filePath, workspaceRoot);
+	if (existing) {
+		return { ok: true, path: existing, created: false };
+	}
+
+	const ext = extname(filePath).toLowerCase();
+	const stem = basename(filePath, extname(filePath));
+	const dir = dirname(filePath);
+	const isHeader = HEADER_EXTS.includes(ext);
+
+	const targetPath = isHeader
+		? join(dir, `${stem}.cpp`)
+		: join(dir, `${stem}.hpp`);
+	const content = isHeader
+		? `#include "${basename(filePath)}"\n\n`
+		: `#pragma once\n\nnamespace dragon {\n\n} // namespace dragon\n`;
+	writeFileSync(targetPath, content, "utf8");
+	return { ok: true, path: targetPath, created: true };
+}
+
 export async function cleanCppWorkspace(
 	workspaceRoot: string,
 ): Promise<CppBuildResult> {
@@ -468,7 +466,7 @@ export async function cleanCppWorkspace(
 			executables: [],
 		};
 	}
-	const { exitCode, output } = await runInVcEnv(
+	const { exitCode, output } = await runCommandInEnv(
 		`"${info.toolchain.cmakePath}" --build "${info.buildDir}" --target clean`,
 		info.cmakeRoot ?? workspaceRoot,
 	);

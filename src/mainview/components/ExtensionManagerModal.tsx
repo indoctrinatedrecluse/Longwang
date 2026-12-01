@@ -1,7 +1,9 @@
 import { Blocks, X } from "lucide-solid";
 import { createEffect, onMount } from "solid-js";
 import type {
+	ConflictResolutionStrategy,
 	ExtensionLogEntry,
+	ExtensionResolutionSummary,
 	LongwangExtensionRecord,
 } from "../../shared/extensionTypes";
 import { wireDialogLightDismiss } from "../lib/dialogUtils";
@@ -12,7 +14,10 @@ export interface ExtensionManagerModalProps {
 	extensions: LongwangExtensionRecord[];
 	logs: ExtensionLogEntry[];
 	userExtDir: string;
+	resolution: ExtensionResolutionSummary;
 	onToggle: (id: string, enabled: boolean) => Promise<void>;
+	onSetStrategy: (strategy: ConflictResolutionStrategy) => Promise<void>;
+	onPinConflictWinner: (conflictKey: string, winnerId: string | null) => Promise<void>;
 	onRun: (id: string) => Promise<{ ok: boolean; output: string }>;
 	onCreateSample: (name: string) => Promise<void>;
 	onRescan: () => Promise<void>;
@@ -70,7 +75,10 @@ export default function ExtensionManagerModal(props: ExtensionManagerModalProps)
 					extensions={props.extensions}
 					logs={props.logs}
 					userExtDir={props.userExtDir}
+					resolution={props.resolution}
 					onToggle={props.onToggle}
+					onSetStrategy={props.onSetStrategy}
+					onPinConflictWinner={props.onPinConflictWinner}
 					onRun={props.onRun}
 					onCreateSample={props.onCreateSample}
 					onRescan={props.onRescan}

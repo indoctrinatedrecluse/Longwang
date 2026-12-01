@@ -18,6 +18,7 @@ import {
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type {
 	ExtensionLogEntry,
+	ExtensionResolutionSummary,
 	LongwangExtensionRecord,
 } from "../shared/extensionTypes";
 import type {
@@ -30,6 +31,7 @@ import type {
 	WrenPreset,
 } from "../shared/rpcSchema";
 import type { LongwangTheme } from "../shared/themeTypes";
+import type { ToolchainResolutionReport } from "../shared/toolchainTypes";
 import BackdropStage, { type BackdropMode } from "./components/BackdropStage";
 import CodeMirrorPane, {
 	type IncrementalChange,
@@ -104,8 +106,13 @@ export default function App() {
 	});
 	const [showRealmBar, setShowRealmBar] = createSignal(false);
 
-	// C/C++ IDE state
+	// C/C++ IDE & Toolchain state
 	const [cppInfo, setCppInfo] = createSignal<CppProjectInfo | null>(null);
+	const [toolchainReport, setToolchainReport] =
+		createSignal<ToolchainResolutionReport | null>(null);
+	const [preferredCompilerId, setPreferredCompilerId] = createSignal("");
+	const [cppStandard, setCppStandard] = createSignal<"c++23" | "c++20" | "c++17">("c++23");
+	const [selectedShellId, setSelectedShellId] = createSignal("");
 	const [cppOutline, setCppOutline] = createSignal<CppOutlineResult | null>(null);
 	const [cppBuildResult, setCppBuildResult] = createSignal<CppBuildResult | null>(null);
 	const [cppBuilding, setCppBuilding] = createSignal(false);
@@ -114,6 +121,14 @@ export default function App() {
 	const [extensions, setExtensions] = createSignal<LongwangExtensionRecord[]>([]);
 	const [extensionLogs, setExtensionLogs] = createSignal<ExtensionLogEntry[]>([]);
 	const [userExtDir, setUserExtDir] = createSignal("");
+	const [extensionResolution, setExtensionResolution] =
+		createSignal<ExtensionResolutionSummary>({
+			strategy: "user-first",
+			conflicts: [],
+			resolvedCapabilities: {},
+			resolvedCommands: [],
+			resolvedSnippets: [],
+		});
 	const [themes, setThemes] = createSignal<LongwangTheme[]>([]);
 	const [activeThemeId, setActiveThemeId] = createSignal("east-sea-abyss");
 	const [previewTheme, setPreviewTheme] = createSignal<LongwangTheme | null>(null);
@@ -245,10 +260,33 @@ export default function App() {
 		}
 	}
 
+	function applyExtPayload(res: {
+		extensions: LongwangExtensionRecord[];
+		logs: ExtensionLogEntry[];
+		resolution: ExtensionResolutionSummary;
+		userExtDir?: string;
+	}) {
+		setExtensions(res.extensions);
+		setExtensionLogs(res.logs);
+		setExtensionResolution(res.resolution);
+		if (res.userExtDir !== undefined) setUserExtDir(res.userExtDir);
+	}
+
 	async function refreshCppInfo(root = workspaceRoot()) {
 		if (!root) return;
-		const info = await hostRpc.cppInspect({ rootPath: root });
+		const info = await hostRpc.cppInspect({
+			rootPath: root,
+			preferredCompilerId: preferredCompilerId() || undefined,
+			preferredShellId: selectedShellId() || undefined,
+		});
 		setCppInfo(info);
+		setToolchainReport(info.toolchain);
+		if (!preferredCompilerId() && info.toolchain.activeCompilerId) {
+			setPreferredCompilerId(info.toolchain.activeCompilerId);
+		}
+		if (!selectedShellId() && info.toolchain.activeShellId) {
+			setSelectedShellId(info.toolchain.activeShellId);
+		}
 	}
 
 	let outlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -547,6 +585,7 @@ export default function App() {
 				rootPath: workspaceRoot(),
 				config,
 				target,
+				preferredCompilerId: preferredCompilerId() || undefined,
 			});
 			setCppBuildResult(res);
 			await refreshCppInfo();
@@ -595,7 +634,11 @@ export default function App() {
 		setShowSidebar(true);
 		setSidebarTab("cpp");
 		try {
-			const res = await hostRpc.cppRunSingle({ filePath: tab.path });
+			const res = await hostRpc.cppRunSingle({
+				filePath: tab.path,
+				preferredCompilerId: preferredCompilerId() || undefined,
+				cppStandard: cppStandard(),
+			});
 			setCppBuildResult(res);
 			showToast(
 				res.ok
@@ -633,7 +676,28 @@ export default function App() {
 		if (res.companionPath) {
 			await openFile(res.companionPath);
 		} else {
-			showToast("No companion header/source found");
+			showToast("No companion header/source found — use Create Companion");
+		}
+	}
+
+	async function handleCppCreateCompanion() {
+		const tab = activeTab();
+		if (!tab || !isCppFile(tab.path)) {
+			showToast("Open a C/C++ file first");
+			return;
+		}
+		const res = await hostRpc.cppCreateCompanion({
+			filePath: tab.path,
+			rootPath: workspaceRoot(),
+		});
+		if (res.ok) {
+			await openFile(res.path);
+			const fname = res.path.split(/[/\\]/).pop() ?? res.path;
+			showToast(
+				res.created ? `Created companion ${fname}` : `Opened companion ${fname}`,
+			);
+		} else {
+			showToast("Could not create companion file for this extension");
 		}
 	}
 
@@ -676,6 +740,7 @@ export default function App() {
 			cwd: workspaceRoot(),
 			cols: 110,
 			rows: 24,
+			shellId: selectedShellId() || undefined,
 		});
 		if (spawned.ok) {
 			const argPart = args.trim() ? ` ${args.trim()}` : "";
@@ -693,8 +758,7 @@ export default function App() {
 		setWorkspaceFiles(listed.files);
 		await refreshCppInfo(res.workspaceRoot);
 		const extRes = await hostRpc.extList({ rootPath: res.workspaceRoot });
-		setExtensions(extRes.extensions);
-		setExtensionLogs(extRes.logs);
+		applyExtPayload(extRes);
 		showToast(`Workspace: ${res.workspaceRoot}`);
 	}
 
@@ -789,7 +853,49 @@ export default function App() {
 		{ id: "cpp-run", category: "C++", label: "Dragon Kiln: Compile & Run Active C/C++ File", shortcut: "F5", run: () => void handleCppRunSingle() },
 		{ id: "cpp-format", category: "C++", label: "Dragon Kiln: Format Buffer with clang-format", shortcut: "Shift+Alt+F", run: () => void handleCppFormat() },
 		{ id: "cpp-companion", category: "C++", label: "Dragon Kiln: Switch Header / Source", shortcut: "Alt+O", run: () => void handleCppSwitchCompanion() },
+		{ id: "cpp-create-companion", category: "C++", label: "Dragon Kiln: Create Companion Header / Source (.hpp/.cpp)", run: () => void handleCppCreateCompanion() },
 		{ id: "cpp-scaffold", category: "C++", label: "Dragon Kiln: Scaffold C++23 CMake Project", run: () => void handleCppScaffold("dragon_app") },
+		{ id: "cpp-std-23", category: "C++", label: "Dragon Kiln: Set Single-File Standard -> C++23", run: () => { setCppStandard("c++23"); showToast("C++ Standard set to C++23"); } },
+		{ id: "cpp-std-20", category: "C++", label: "Dragon Kiln: Set Single-File Standard -> C++20", run: () => { setCppStandard("c++20"); showToast("C++ Standard set to C++20"); } },
+		...(toolchainReport()?.compilers.map((comp) => ({
+			id: `toolchain-comp:${comp.id}`,
+			category: "C++",
+			label: `Toolchain: Select Compiler -> ${comp.name} (${comp.source}${comp.version ? ` · ${comp.version}` : ""})`,
+			run: () => {
+				setPreferredCompilerId(comp.id);
+				void refreshCppInfo();
+				showToast(`C++ Compiler: ${comp.name}`);
+			},
+		})) ?? []),
+		...(toolchainReport()?.shells.map((sh) => ({
+			id: `toolchain-shell:${sh.id}`,
+			category: "VIEW",
+			label: `Terminal: Switch ConPTY Shell -> ${sh.name} (${sh.source})`,
+			run: () => {
+				setSelectedShellId(sh.id);
+				setShowTerminal(true);
+				showToast(`ConPTY Shell Profile: ${sh.name}`);
+			},
+		})) ?? []),
+		...extensionResolution().resolvedCommands.map((cmd) => ({
+			id: `extcmd:${cmd.extensionId}:${cmd.id}`,
+			category: "EXT",
+			label: `${cmd.extensionId}: ${cmd.title}`,
+			shortcut: cmd.shortcut,
+			run: async () => {
+				const res = await hostRpc.extRun({
+					id: cmd.extensionId,
+					commandId: cmd.id,
+					bufferText: activeTab()?.text ?? "",
+				});
+				if (res.ok && res.transformedText) {
+					applyExternalTextToActive(res.transformedText);
+				}
+				const refreshed = await hostRpc.extList({});
+				applyExtPayload(refreshed);
+				showToast(res.output ? res.output.split("\n")[0] : `Ran ${cmd.title}`);
+			},
+		})),
 		{ id: "search", category: "SEARCH", label: "Search: C++23 Multi-Threaded Find in Files", shortcut: "Ctrl+Shift+F", run: () => { setShowSidebar(true); setSidebarTab("search"); } },
 		{ id: "wren", category: "WREN", label: "Wren: Open Wren Oracles Studio", run: () => { setShowSidebar(true); setSidebarTab("wren"); } },
 		{ id: "crdt", category: "CRDT", label: "Loro: Open Night-Pearl CRDT & Piece Table Inspector", run: () => { setShowSidebar(true); setSidebarTab("crdt"); } },
@@ -844,6 +950,7 @@ export default function App() {
 				{ separator: true },
 				{ id: "m-fmt", label: "Format with clang-format", shortcut: "Shift+Alt+F", action: () => void handleCppFormat() },
 				{ id: "m-companion", label: "Switch Header / Source", shortcut: "Alt+O", action: () => void handleCppSwitchCompanion() },
+				{ id: "m-create-companion", label: "Create Companion Header / Source", action: () => void handleCppCreateCompanion() },
 				{ id: "m-symbols", label: "File Symbol Outline (@)", shortcut: "Ctrl+Shift+O", action: () => void openUnifiedPalette("@") },
 				{ id: "m-scaffold", label: "Init C++23 CMake Project", action: () => void handleCppScaffold("dragon_app") },
 			],
@@ -1002,9 +1109,7 @@ export default function App() {
 			}
 		}
 
-		setExtensions(extRes.extensions);
-		setExtensionLogs(extRes.logs);
-		setUserExtDir(extRes.userExtDir);
+		applyExtPayload(extRes);
 
 		await refreshCppInfo(startup.workspaceRoot);
 		const listed = await hostRpc.listWorkspaceFiles({
@@ -1134,6 +1239,9 @@ export default function App() {
 							extensions={extensions()}
 							extensionLogs={extensionLogs()}
 							userExtDir={userExtDir()}
+							extensionResolution={extensionResolution()}
+							preferredCompilerId={preferredCompilerId()}
+							cppStandard={cppStandard()}
 							themes={themes()}
 							activeThemeId={activeThemeId()}
 							themesDir={themesDir()}
@@ -1174,6 +1282,23 @@ export default function App() {
 								}
 								return res;
 							}}
+							onSaveWrenPreset={async (name, script) => {
+								const id =
+									`user-${name
+										.toLowerCase()
+										.replace(/[^a-z0-9]+/g, "-")
+										.replace(/^-|-$/g, "") || Date.now()}`;
+								const res = await hostRpc.saveWrenPreset({
+									id,
+									name,
+									description: "User-saved Wren Oracle script",
+									script,
+								});
+								if (res.ok) {
+									setWrenPresets(res.presets);
+									showToast(`Saved Wren preset "${name}"`);
+								}
+							}}
 							onCreateSnapshot={async (label) => {
 								const tab = activeTab();
 								if (!tab) return;
@@ -1197,12 +1322,18 @@ export default function App() {
 								applyExternalTextToActive(restored.text);
 								showToast(`Restored "${snap.label}"`);
 							}}
+							onSelectCompiler={(compilerId) => {
+								setPreferredCompilerId(compilerId);
+								void refreshCppInfo();
+							}}
+							onSelectCppStandard={(std) => setCppStandard(std)}
 							onCppBuild={handleCppBuild}
 							onCppClean={handleCppClean}
 							onCppTest={handleCppTest}
 							onCppRunSingle={handleCppRunSingle}
 							onCppFormat={handleCppFormat}
 							onCppSwitchCompanion={handleCppSwitchCompanion}
+							onCppCreateCompanion={handleCppCreateCompanion}
 							onCppScaffold={handleCppScaffold}
 							onWriteClangFormat={async (style) => {
 								await hostRpc.cppWriteClangFormat({
@@ -1223,8 +1354,24 @@ export default function App() {
 							onRunExecutableInPty={handleRunExeInPty}
 							onToggleExtension={async (id, enabled) => {
 								const res = await hostRpc.extToggle({ id, enabled });
-								setExtensions(res.extensions);
-								setExtensionLogs(res.logs);
+								applyExtPayload(res);
+							}}
+							onSetExtensionStrategy={async (strategy) => {
+								const res = await hostRpc.extSetStrategy({ strategy });
+								applyExtPayload(res);
+								showToast(`Conflict strategy: ${strategy}`);
+							}}
+							onPinExtensionConflict={async (conflictKey, winnerId) => {
+								const res = await hostRpc.extPinConflict({
+									conflictKey,
+									winnerId,
+								});
+								applyExtPayload(res);
+								showToast(
+									winnerId
+										? `Pinned ${winnerId} for ${conflictKey}`
+										: `Reset pin for ${conflictKey}`,
+								);
 							}}
 							onRunExtension={async (id) => {
 								const res = await hostRpc.extRun({
@@ -1235,19 +1382,17 @@ export default function App() {
 									applyExternalTextToActive(res.transformedText);
 								}
 								const refreshed = await hostRpc.extList({});
-								setExtensionLogs(refreshed.logs);
+								applyExtPayload(refreshed);
 								return res;
 							}}
 							onCreateSampleExtension={async (name) => {
 								const res = await hostRpc.extCreateSample({ name });
-								setExtensions(res.extensions);
-								setExtensionLogs(res.logs);
+								applyExtPayload(res);
 								showToast("Created .lwext pack");
 							}}
 							onRescanExtensions={async () => {
 								const res = await hostRpc.extList({ rootPath: workspaceRoot() });
-								setExtensions(res.extensions);
-								setExtensionLogs(res.logs);
+								applyExtPayload(res);
 							}}
 							onSelectTheme={selectTheme}
 							onPreviewTheme={handlePreviewTheme}
@@ -1503,6 +1648,7 @@ export default function App() {
 										diagnostics={diagnosticsMap()[tab().path] ?? []}
 										activeTheme={activeTheme()}
 										extensions={extensions()}
+										resolvedSnippets={extensionResolution().resolvedSnippets}
 										wordWrap={wordWrap()}
 										fontSize={fontSize()}
 										jumpToLine={jumpTarget()}
@@ -1529,6 +1675,9 @@ export default function App() {
 							<TerminalPanel
 								workspaceRoot={workspaceRoot()}
 								diagnosticsMap={diagnosticsMap()}
+								shells={toolchainReport()?.shells ?? []}
+								selectedShellId={selectedShellId()}
+								onSelectShell={(sid) => setSelectedShellId(sid)}
 								onJumpToDiagnostic={(fp, line, col) =>
 									void openFile(fp, line, col)
 								}
@@ -1632,10 +1781,24 @@ export default function App() {
 				extensions={extensions()}
 				logs={extensionLogs()}
 				userExtDir={userExtDir()}
+				resolution={extensionResolution()}
 				onToggle={async (id, enabled) => {
 					const res = await hostRpc.extToggle({ id, enabled });
-					setExtensions(res.extensions);
-					setExtensionLogs(res.logs);
+					applyExtPayload(res);
+				}}
+				onSetStrategy={async (strategy) => {
+					const res = await hostRpc.extSetStrategy({ strategy });
+					applyExtPayload(res);
+					showToast(`Conflict strategy: ${strategy}`);
+				}}
+				onPinConflictWinner={async (conflictKey, winnerId) => {
+					const res = await hostRpc.extPinConflict({ conflictKey, winnerId });
+					applyExtPayload(res);
+					showToast(
+						winnerId
+							? `Pinned ${winnerId} for ${conflictKey}`
+							: `Reset pin for ${conflictKey}`,
+					);
 				}}
 				onRun={async (id) => {
 					const res = await hostRpc.extRun({
@@ -1646,19 +1809,17 @@ export default function App() {
 						applyExternalTextToActive(res.transformedText);
 					}
 					const refreshed = await hostRpc.extList({});
-					setExtensionLogs(refreshed.logs);
+					applyExtPayload(refreshed);
 					return res;
 				}}
 				onCreateSample={async (name) => {
 					const res = await hostRpc.extCreateSample({ name });
-					setExtensions(res.extensions);
-					setExtensionLogs(res.logs);
+					applyExtPayload(res);
 					showToast("Created .lwext pack");
 				}}
 				onRescan={async () => {
 					const res = await hostRpc.extList({ rootPath: workspaceRoot() });
-					setExtensions(res.extensions);
-					setExtensionLogs(res.logs);
+					applyExtPayload(res);
 				}}
 				onClose={() => setExtModalOpen(false)}
 			/>
