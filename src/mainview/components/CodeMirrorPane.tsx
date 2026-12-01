@@ -33,14 +33,21 @@ import {
 	lineNumbers,
 	rectangularSelection,
 } from "@codemirror/view";
+import { showMinimap } from "@replit/codemirror-minimap";
 import { createEffect, onCleanup, onMount } from "solid-js";
 import type {
 	LongwangExtensionRecord,
+	ResolvedGrammarBinding,
 	ResolvedSnippetEntry,
 } from "../../shared/extensionTypes";
 import type { LspDiagnostic } from "../../shared/rpcSchema";
 import type { LongwangTheme } from "../../shared/themeTypes";
 import { abyssalHighlightStyle, resolveLanguage } from "../lib/cmLanguage";
+import {
+	buildDebugExtensions,
+	setBreakpointsEffect,
+	setDebugLineEffect,
+} from "../lib/debugGutter";
 import { hostRpc } from "../lib/rpcClient";
 import { buildSyntaxExtension } from "../lib/themeEngine";
 
@@ -61,6 +68,10 @@ export interface CodeMirrorPaneProps {
 	activeTheme: LongwangTheme | null;
 	extensions: LongwangExtensionRecord[];
 	resolvedSnippets?: ResolvedSnippetEntry[];
+	resolvedGrammars?: Record<string, ResolvedGrammarBinding>;
+	minimapEnabled?: boolean;
+	breakpoints?: number[];
+	debugLine?: number | null;
 	wordWrap: boolean;
 	fontSize: number;
 	jumpToLine?: { line: number; col: number; nonce: number } | null;
@@ -72,6 +83,7 @@ export interface CodeMirrorPaneProps {
 	onCursorChange: (line: number, col: number, selectionLen: number) => void;
 	onSaveRequest: () => void;
 	onGoToDefinition?: (symbol: string) => void;
+	onToggleBreakpoint?: (line: number) => void;
 }
 
 const encoder = new TextEncoder();
@@ -87,6 +99,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	const syntaxCompartment = new Compartment();
 	const wrapCompartment = new Compartment();
 	const fontCompartment = new Compartment();
+	const minimapCompartment = new Compartment();
 
 	let currentPath = "";
 	let lastExternalVersion = -1;
@@ -129,7 +142,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		const isIncludeCtx = /#include\s*[<"][^>"]*$/.test(linePrefix);
 		if (!word && !isIncludeCtx && !context.explicit) return null;
 
-		const lang = resolveLanguage(props.filePath).languageId;
+		const lang = resolveLanguage(props.filePath, props.resolvedGrammars).languageId;
 		const [{ items }, snippets] = await Promise.all([
 			hostRpc.lspCompletion({
 				languageId: lang,
@@ -156,7 +169,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	};
 
 	const lspHover = hoverTooltip(async (editorView, pos) => {
-		const lang = resolveLanguage(props.filePath).languageId;
+		const lang = resolveLanguage(props.filePath, props.resolvedGrammars).languageId;
 		const lineInfo = editorView.state.doc.lineAt(pos);
 		const { markdown: md } = await hostRpc.lspHover({
 			languageId: lang,
@@ -198,8 +211,21 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		return false;
 	}
 
+	function createMinimapExtension(enabled: boolean) {
+		if (!enabled) return [];
+		return showMinimap.compute(["doc"], () => ({
+			create: () => {
+				const dom = document.createElement("div");
+				dom.className = "lw-minimap-host";
+				return { dom };
+			},
+			displayText: "characters",
+			showOverlay: "always",
+		}));
+	}
+
 	function createStateForFile(filePath: string, text: string): EditorState {
-		const lang = resolveLanguage(filePath);
+		const lang = resolveLanguage(filePath, props.resolvedGrammars);
 		const syntaxExt = props.activeTheme
 			? buildSyntaxExtension(props.activeTheme)
 			: abyssalHighlightStyle;
@@ -207,6 +233,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		return EditorState.create({
 			doc: text,
 			extensions: [
+				buildDebugExtensions((ln) => props.onToggleBreakpoint?.(ln)),
 				lineNumbers(),
 				highlightActiveLineGutter(),
 				foldGutter(),
@@ -225,6 +252,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 				languageCompartment.of(lang.extension),
 				wrapCompartment.of(props.wordWrap ? EditorView.lineWrapping : []),
 				fontCompartment.of(createFontTheme(props.fontSize)),
+				minimapCompartment.of(createMinimapExtension(Boolean(props.minimapEnabled))),
 				autocompletion({
 					override: [completionSource],
 				}),
@@ -356,6 +384,42 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		if (!view) return;
 		view.dispatch({
 			effects: fontCompartment.reconfigure(createFontTheme(sz)),
+		});
+	});
+
+	createEffect(() => {
+		const grammars = props.resolvedGrammars;
+		const fp = props.filePath;
+		if (!view) return;
+		const resolved = resolveLanguage(fp, grammars);
+		view.dispatch({
+			effects: languageCompartment.reconfigure(resolved.extension),
+		});
+	});
+
+	createEffect(() => {
+		const enabled = Boolean(props.minimapEnabled);
+		if (!view) return;
+		view.dispatch({
+			effects: minimapCompartment.reconfigure(createMinimapExtension(enabled)),
+		});
+	});
+
+	createEffect(() => {
+		const bps = props.breakpoints ?? [];
+		props.filePath;
+		if (!view) return;
+		view.dispatch({
+			effects: setBreakpointsEffect.of(bps),
+		});
+	});
+
+	createEffect(() => {
+		const dbgLine = props.debugLine ?? null;
+		props.filePath;
+		if (!view) return;
+		view.dispatch({
+			effects: setDebugLineEffect.of(dbgLine),
 		});
 	});
 

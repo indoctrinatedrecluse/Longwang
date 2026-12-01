@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -20,6 +20,8 @@ import {
 import { getCppCompletions, getCppHoverMarkdown } from "../src/bun/cppLanguageIntel";
 import { ExtensionManager } from "../src/bun/extensionManager";
 import { resolveExtensions } from "../src/bun/extensionResolver";
+import { getGitRepoSummary } from "../src/bun/gitClient";
+import { compileCppExplorer, runPolyglotFile } from "../src/bun/polyglotRunner";
 import { SqliteStore } from "../src/bun/sqliteStore";
 import { ThemeManager } from "../src/bun/themeManager";
 import { resolveToolchains } from "../src/bun/toolchainResolver";
@@ -369,5 +371,102 @@ describe("Longwang Auto Toolchain Resolution, Conflict Engine & C++23 Intel", ()
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
+	});
+});
+
+describe("Longwang Modular Language Packs, License Gating & IDE Engines", () => {
+	test("registers mainstream language packs, UI extensions, and gates licenses dynamically", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-gate-"));
+		const dbDir = join(dir, "db");
+		const extDir = join(dir, "exts");
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dbDir);
+			const mgr = new ExtensionManager(store, extDir);
+			const initial = mgr.scanAll(resolve(process.cwd()));
+			const langIds = initial.resolution.resolvedLanguages.map((l) => l.id);
+			for (const reqLang of [
+				"cpp",
+				"rust",
+				"go",
+				"java",
+				"csharp",
+				"python",
+				"typescript",
+				"elixir",
+				"lua",
+			]) {
+				expect(langIds).toContain(reqLang);
+			}
+			expect(initial.resolution.resolvedGrammars["rs"]?.grammarId).toBe("rust");
+			expect(initial.resolution.resolvedGrammars["ex"]?.grammarId).toBe("elixir");
+			expect(initial.resolution.resolvedUiSlots.some((u) => u.id === "editor-minimap")).toBe(true);
+			expect(initial.resolution.resolvedUiSlots.some((u) => u.id === "cpp-debugger")).toBe(true);
+
+			// Lock the C/C++23 Pro license and confirm grammar + language gate off immediately
+			const locked = mgr.setLicense("longwang.cpp-dragon-kiln", false, "pro");
+			const lockedCpp = locked.extensions.find((e) => e.id === "longwang.cpp-dragon-kiln");
+			expect(lockedCpp?.status).toBe("license-locked");
+			expect(locked.resolution.resolvedGrammars["cpp"]).toBeUndefined();
+			expect(locked.resolution.resolvedLanguages.some((l) => l.id === "cpp")).toBe(false);
+
+			// Re-activate license and verify restoration
+			const unlocked = mgr.setLicense("longwang.cpp-dragon-kiln", true, "pro");
+			expect(unlocked.resolution.resolvedGrammars["cpp"]?.grammarId).toBe("cpp");
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+
+	test("detects polyglot language toolchains and executes scripts dynamically", async () => {
+		const report = resolveToolchains();
+		expect(report.languageToolchains.length).toBeGreaterThanOrEqual(2);
+
+		const dir = mkdtempSync(join(tmpdir(), "longwang-poly-"));
+		const dbDir = join(dir, "db");
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dbDir);
+			const mgr = new ExtensionManager(store, join(dir, "exts"));
+			const { resolution } = mgr.scanAll();
+
+			// Test running a TypeScript file through Bun
+			const tsFile = join(dir, "hello.ts");
+			writeFileSync(tsFile, `console.log("LONGWANG_POLY_TS_OK");\n`, "utf8");
+			const tsRes = await runPolyglotFile(
+				tsFile,
+				"typescript",
+				dir,
+				resolution.resolvedLanguages,
+			);
+			expect(tsRes.ok).toBe(true);
+			expect(tsRes.stdout).toContain("LONGWANG_POLY_TS_OK");
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+
+	test("compiles C++23 buffer to x64 assembly via Compiler Explorer engine", () => {
+		const res = compileCppExplorer(
+			join(process.cwd(), "probe.cpp"),
+			"int square(int x) { return x * x; }\n",
+			"assembly",
+			"-O2",
+		);
+		expect(res.ok).toBe(true);
+		expect(res.output.length).toBeGreaterThan(20);
+	});
+
+	test("queries real Git repository status & commit history", () => {
+		const git = getGitRepoSummary(resolve(process.cwd()));
+		expect(git.isRepo).toBe(true);
+		expect(git.branch.length).toBeGreaterThan(0);
+		expect(git.recentCommits.length).toBeGreaterThan(0);
 	});
 });

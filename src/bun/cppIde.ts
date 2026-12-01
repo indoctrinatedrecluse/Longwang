@@ -16,7 +16,7 @@ import type {
 } from "../shared/rpcSchema";
 import type { ResolvedCompiler } from "../shared/toolchainTypes";
 import { getCppOutline, listWorkspaceFiles } from "./nativeCore";
-import { resolveToolchains } from "./toolchainResolver";
+import { resolveGnuStdFlag, resolveToolchains } from "./toolchainResolver";
 
 function findCMakeRoot(workspaceRoot: string): string | null {
 	const direct = join(workspaceRoot, "CMakeLists.txt");
@@ -335,7 +335,7 @@ export async function compileAndRunSingleCpp(
 		vcvars = compiler.vcvarsPath;
 	} else {
 		const driver = isC && compiler.cPath ? compiler.cPath : compiler.cxxPath;
-		const stdFlag = isC ? "-std=c17" : `-std=${cppStandard}`;
+		const stdFlag = isC ? "-std=c11" : resolveGnuStdFlag(driver, cppStandard);
 		cmd = `"${driver}" ${stdFlag} -Wall -Wextra "${filePath}" -o "${outExe}" && "${outExe}"`;
 	}
 

@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { LicenseTier } from "../shared/extensionTypes";
 import type { CrdtSnapshotRecord, WrenPreset } from "../shared/rpcSchema";
 
 const DEFAULT_WREN_PRESETS: WrenPreset[] = [
@@ -113,6 +114,15 @@ export class SqliteStore {
 			CREATE TABLE IF NOT EXISTS extension_overrides (
 				conflict_key TEXT PRIMARY KEY,
 				winner_id TEXT NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS extension_licenses (
+				id TEXT PRIMARY KEY,
+				entitled INTEGER NOT NULL,
+				tier TEXT NOT NULL,
+				license_key TEXT,
+				updated_at TEXT NOT NULL
 			);
 		`);
 
@@ -267,6 +277,28 @@ export class SqliteStore {
 				"INSERT INTO extension_overrides (conflict_key, winner_id) VALUES (?, ?) ON CONFLICT(conflict_key) DO UPDATE SET winner_id = excluded.winner_id",
 			)
 			.run(conflictKey, winnerId);
+	}
+
+	getExtensionLicense(
+		id: string,
+	): { entitled: boolean; tier: LicenseTier } | null {
+		const row = this.db
+			.query("SELECT entitled, tier FROM extension_licenses WHERE id = ?")
+			.get(id) as { entitled: number; tier: LicenseTier } | null;
+		return row ? { entitled: row.entitled !== 0, tier: row.tier } : null;
+	}
+
+	setExtensionLicense(
+		id: string,
+		entitled: boolean,
+		tier: LicenseTier,
+		licenseKey?: string,
+	): void {
+		this.db
+			.prepare(
+				"INSERT INTO extension_licenses (id, entitled, tier, license_key, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET entitled = excluded.entitled, tier = excluded.tier, license_key = COALESCE(excluded.license_key, extension_licenses.license_key), updated_at = excluded.updated_at",
+			)
+			.run(id, entitled ? 1 : 0, tier, licenseKey ?? null, new Date().toISOString());
 	}
 
 	close(): void {

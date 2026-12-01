@@ -1,10 +1,15 @@
 import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
 	ResolvedCompiler,
+	ResolvedLanguageToolchain,
 	ResolvedShell,
 	ToolchainResolutionReport,
 } from "../shared/toolchainTypes";
+
+const USER_HOME = homedir();
+const LOCAL_APP = process.env.LOCALAPPDATA ?? join(USER_HOME, "AppData\\Local");
 
 const COMMON_TOOL_DIRS = [
 	"C:\\Program Files\\LLVM\\bin",
@@ -19,10 +24,19 @@ const COMMON_TOOL_DIRS = [
 	"C:\\cygwin64\\bin",
 	"C:\\cygwin\\bin",
 	"C:\\TDM-GCC-64\\bin",
+	"C:\\Program Files\\Git\\cmd",
 	"C:\\Program Files\\Git\\bin",
 	"C:\\Program Files\\Git\\usr\\bin",
 	"C:\\Program Files\\PowerShell\\7",
+	"C:\\Program Files\\Go\\bin",
+	"C:\\Program Files\\dotnet",
+	"C:\\Program Files\\nodejs",
+	"C:\\Program Files\\Common Files\\Oracle\\Java\\javapath",
+	"C:\\Program Files\\Elixir\\bin",
 	"C:\\ProgramData\\chocolatey\\bin",
+	join(USER_HOME, ".cargo\\bin"),
+	join(USER_HOME, "go\\bin"),
+	join(LOCAL_APP, "Python\\bin"),
 ];
 
 function findVsInstallPaths(): string[] {
@@ -111,6 +125,41 @@ function probeVersion(exePath: string, args: string[]): string {
 	} catch {
 		return "detected";
 	}
+}
+
+const stdFlagCache = new Map<string, string>();
+
+export function resolveGnuStdFlag(
+	cxxPath: string,
+	desired: "c++23" | "c++20" | "c++17" = "c++23",
+): string {
+	const cacheKey = `${cxxPath}|${desired}`;
+	const cached = stdFlagCache.get(cacheKey);
+	if (cached) return cached;
+
+	const chain =
+		desired === "c++23"
+			? ["-std=c++23", "-std=c++20", "-std=c++17", "-std=c++1z", "-std=c++14"]
+			: desired === "c++20"
+				? ["-std=c++20", "-std=c++17", "-std=c++1z", "-std=c++14"]
+				: ["-std=c++17", "-std=c++1z", "-std=c++14"];
+
+	for (const flag of chain) {
+		try {
+			const res = Bun.spawnSync([cxxPath, flag, "-x", "c++", "-E", "-"], {
+				stdin: Buffer.from("", "utf8"),
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			if (res.exitCode === 0) {
+				stdFlagCache.set(cacheKey, flag);
+				return flag;
+			}
+		} catch {}
+	}
+	const fallback = `-std=${desired}`;
+	stdFlagCache.set(cacheKey, fallback);
+	return fallback;
 }
 
 export function resolveToolchains(
@@ -287,7 +336,59 @@ export function resolveToolchains(
 		["clang-format.exe", "clang-format"],
 		vsExtraDirs,
 	);
-	const gdb = resolveExecutable(["gdb.exe", "lldb.exe"], vsExtraDirs);
+	const gdb = resolveExecutable(["gdb.exe", "gdb"], vsExtraDirs);
+	const lldb = resolveExecutable(["lldb.exe", "lldb"], vsExtraDirs);
+	const cppfilt = resolveExecutable(["c++filt.exe", "c++filt"], vsExtraDirs);
+	const objdump = resolveExecutable(
+		["objdump.exe", "llvm-objdump.exe", "objdump"],
+		vsExtraDirs,
+	);
+	const git = resolveExecutable(["git.exe", "git"]);
+
+	// Mainstream Polyglot Language Toolchains
+	const languageToolchains: ResolvedLanguageToolchain[] = [];
+	const registerTool = (
+		languageId: string,
+		toolId: string,
+		name: string,
+		names: string[],
+		versionArgs: string[] = ["--version"],
+		extra: string[] = [],
+	) => {
+		const hit = resolveExecutable(names, extra);
+		if (!hit) return;
+		languageToolchains.push({
+			languageId,
+			toolId,
+			name,
+			executablePath: hit.path,
+			source: hit.source,
+			version: probeVersion(hit.path, versionArgs),
+		});
+	};
+
+	for (const comp of compilers) {
+		languageToolchains.push({
+			languageId: "cpp",
+			toolId: comp.id,
+			name: comp.name,
+			executablePath: comp.cxxPath,
+			source: comp.source,
+			version: comp.version,
+		});
+	}
+	registerTool("rust", "cargo", "Cargo (Rust)", ["cargo.exe", "cargo"]);
+	registerTool("rust", "rustc", "rustc", ["rustc.exe", "rustc"]);
+	registerTool("go", "go", "Go Toolchain", ["go.exe", "go"], ["version"]);
+	registerTool("java", "javac", "javac (JDK)", ["javac.exe", "javac"], ["-version"]);
+	registerTool("java", "java", "java (JVM)", ["java.exe", "java"], ["-version"]);
+	registerTool("csharp", "dotnet", ".NET SDK (dotnet)", ["dotnet.exe", "dotnet"], ["--version"]);
+	registerTool("python", "python", "Python", ["python.exe", "python3.exe", "py.exe"]);
+	registerTool("typescript", "bun", "Bun Runtime", ["bun.exe", "bun"], ["--version"], [join(USER_HOME, ".bun\\bin")]);
+	registerTool("javascript", "node", "Node.js", ["node.exe", "node"]);
+	registerTool("elixir", "elixir", "Elixir", ["elixir.bat", "elixir.exe", "elixir"]);
+	registerTool("elixir", "mix", "Mix (Elixir)", ["mix.bat", "mix"]);
+	registerTool("lua", "lua", "Lua / LuaJIT", ["luajit.exe", "lua.exe", "lua54.exe", "lua"], ["-v"]);
 
 	const activeCompilerId =
 		preferredCompilerId && compilers.some((c) => c.id === preferredCompilerId)
@@ -313,7 +414,12 @@ export function resolveToolchains(
 		makePath: make?.path ?? null,
 		clangdPath: clangd?.path ?? null,
 		clangFormatPath: clangFormat?.path ?? null,
-		gdbPath: gdb?.path ?? null,
+		gdbPath: gdb?.path ?? lldb?.path ?? null,
+		lldbPath: lldb?.path ?? null,
+		cppfiltPath: cppfilt?.path ?? null,
+		objdumpPath: objdump?.path ?? null,
+		gitPath: git?.path ?? null,
+		languageToolchains,
 		searchedPaths: [...vsExtraDirs, ...COMMON_TOOL_DIRS],
 	};
 }

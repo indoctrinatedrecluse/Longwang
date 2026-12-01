@@ -12,8 +12,10 @@ import type {
 	ConflictResolutionStrategy,
 	ExtensionLogEntry,
 	ExtensionResolutionSummary,
+	LicenseTier,
 	LongwangExtensionRecord,
 } from "../shared/extensionTypes";
+import { BUILTIN_EXTENSIONS } from "./builtinExtensions";
 import { resolveExtensions } from "./extensionResolver";
 import { evalWren } from "./nativeCore";
 import type { SqliteStore } from "./sqliteStore";
@@ -22,192 +24,6 @@ interface LoadedDllExtension {
 	record: LongwangExtensionRecord;
 	run: (source: string) => string;
 }
-
-const BUILTIN_EXTENSIONS: Omit<
-	LongwangExtensionRecord,
-	"enabled" | "status"
->[] = [
-	{
-		id: "longwang.cpp-dragon-kiln",
-		name: "Dragon Kiln C/C++23 IDE",
-		hanzi: "龍窯鍛造",
-		version: "0.1.0",
-		author: "Longwang Core",
-		description:
-			"CMake + Ninja + MSVC/Clang/MinGW orchestration, CTest runner, clang-format, header/source swap, and C++23 outline.",
-		kind: "builtin",
-		priority: 100,
-		sourcePath: "builtin://cpp-dragon-kiln",
-		activationEvents: ["onLanguage:cpp", "onLanguage:c"],
-		provides: ["build:cpp", "outline:cpp", "formatter:cpp", "lsp:cpp"],
-		capabilities: ["cmake", "msvc", "clang", "mingw", "clang-format"],
-	},
-	{
-		id: "longwang.cpp-snippets-pro",
-		name: "C++23 Standard & Idiom Pack",
-		hanzi: "玄鐵語法",
-		version: "0.1.0",
-		author: "Longwang Core",
-		description:
-			"Dedicated C++23 & CMake snippet library (concepts, ranges, std::expected, std::jthread, RAII, Rule of Five, CMakeLists).",
-		kind: "builtin",
-		priority: 100,
-		sourcePath: "builtin://cpp-snippets-pro",
-		activationEvents: ["onLanguage:cpp", "onLanguage:c"],
-		provides: ["snippets:cpp", "snippets:c"],
-		capabilities: ["snippets", "cpp23", "cmake-templates"],
-		contributions: {
-			snippets: [
-				{
-					label: "cpp23-main",
-					detail: "C++23 <iostream>/<print> entrypoint",
-					languages: ["cpp"],
-					body: "#include <iostream>\n\nint main(int argc, char** argv) {\n\t(void)argc;\n\t(void)argv;\n\tstd::cout << \"Longwang C++23 ready\\n\";\n\treturn 0;\n}\n",
-				},
-				{
-					label: "cpp23-class",
-					detail: "C++23 rule-of-zero class template",
-					languages: ["cpp"],
-					body: "class ${1:DragonEntity} {\npublic:\n\texplicit ${1:DragonEntity}() = default;\n\nprivate:\n\t${2}\n};\n",
-				},
-				{
-					label: "cpp23-rule-of-five",
-					detail: "C++ class with Rule of Five special members",
-					languages: ["cpp"],
-					body: "class ${1:Resource} {\npublic:\n\t${1:Resource}() = default;\n\t~${1:Resource}() = default;\n\t${1:Resource}(const ${1:Resource}&) = delete;\n\t${1:Resource}& operator=(const ${1:Resource}&) = delete;\n\t${1:Resource}(${1:Resource}&&) noexcept = default;\n\t${1:Resource}& operator=(${1:Resource}&&) noexcept = default;\n};\n",
-				},
-				{
-					label: "cpp23-concept",
-					detail: "C++20/23 concept constraint definition",
-					languages: ["cpp"],
-					body: "template <typename T>\nconcept ${1:Serializable} = requires(const T& v) {\n\t{ v.serialize() } -> std::convertible_to<std::string>;\n};\n",
-				},
-				{
-					label: "cpp23-jthread",
-					detail: "C++23 std::jthread stop_token worker",
-					languages: ["cpp"],
-					body: "std::jthread worker([](std::stop_token st) {\n\twhile (!st.stop_requested()) {\n\t\t${1}\n\t}\n});\n",
-				},
-				{
-					label: "cpp23-expected",
-					detail: "C++23 std::expected<T, E> result function",
-					languages: ["cpp"],
-					body: "std::expected<${1:int}, std::string> ${2:compute}() {\n\treturn ${3:0};\n}\n",
-				},
-				{
-					label: "cpp23-span",
-					detail: "C++20/23 std::span non-owning view parameter",
-					languages: ["cpp"],
-					body: "void ${1:process}(std::span<const ${2:int}> items) {\n\tfor (const auto& item : items) {\n\t\t${3}\n\t}\n}\n",
-				},
-				{
-					label: "cpp23-ranges",
-					detail: "C++23 std::ranges pipeline transform/filter",
-					languages: ["cpp"],
-					body: "auto ${1:view} = ${2:container}\n\t| std::views::filter([](const auto& x) { return ${3:true}; })\n\t| std::views::transform([](const auto& x) { return x; });\n",
-				},
-				{
-					label: "cpp23-raii",
-					detail: "Scope-exit RAII guard struct",
-					languages: ["cpp"],
-					body: "template <typename Fn>\nstruct ScopeGuard {\n\tFn fn;\n\t~ScopeGuard() { fn(); }\n};\n",
-				},
-				{
-					label: "cpp-header-guard",
-					detail: "#pragma once + namespace skeleton",
-					languages: ["cpp", "c"],
-					body: "#pragma once\n\nnamespace ${1:lw} {\n\n${2}\n\n} // namespace ${1:lw}\n",
-				},
-			],
-		},
-	},
-	{
-		id: "longwang.polyglot-snippets",
-		name: "Polyglot Language Snippets",
-		hanzi: "萬象語段",
-		version: "0.1.0",
-		author: "Longwang Core",
-		description:
-			"Cleanly separated TypeScript, Rust, and Python completion snippets without overlapping C++23 packs.",
-		kind: "builtin",
-		priority: 100,
-		sourcePath: "builtin://polyglot-snippets",
-		activationEvents: [
-			"onLanguage:typescript",
-			"onLanguage:rust",
-			"onLanguage:python",
-		],
-		provides: ["snippets:typescript", "snippets:rust", "snippets:python"],
-		capabilities: ["snippets"],
-		contributions: {
-			snippets: [
-				{
-					label: "ts-fn",
-					detail: "TypeScript async function",
-					languages: ["typescript", "tsx"],
-					body: "export async function ${1:handler}(${2}): Promise<${3:void}> {\n\t${4}\n}\n",
-				},
-				{
-					label: "py-main",
-					detail: "Python main entrypoint",
-					languages: ["python"],
-					body: "def main() -> None:\n\t${1:pass}\n\nif __name__ == \"__main__\":\n\tmain()\n",
-				},
-				{
-					label: "rs-result",
-					detail: "Rust Result function",
-					languages: ["rust"],
-					body: "fn ${1:run}() -> Result<(), Box<dyn std::error::Error>> {\n\t${2}\n\tOk(())\n}\n",
-				},
-			],
-		},
-	},
-	{
-		id: "longwang.wren-oracles",
-		name: "Wren 0.4.0 Buffer Oracles",
-		hanzi: "神文腳本",
-		version: "0.1.0",
-		author: "Longwang Core",
-		description:
-			"Embedded Wren scripting VM with live Editor bindings for buffer inspection and transformations.",
-		kind: "builtin",
-		priority: 100,
-		sourcePath: "builtin://wren-oracles",
-		activationEvents: ["onStartup"],
-		provides: ["macro:wren"],
-		capabilities: ["wren-vm", "buffer-transform"],
-	},
-	{
-		id: "longwang.night-pearl-crdt",
-		name: "Night-Pearl Loro CRDT & Piece Table",
-		hanzi: "夜明珠歷",
-		version: "0.1.0",
-		author: "Longwang Core",
-		description:
-			"Native C++23 memory-mapped Piece Table paired with Loro CRDT binary time-travel checkpoints.",
-		kind: "builtin",
-		priority: 100,
-		sourcePath: "builtin://night-pearl-crdt",
-		activationEvents: ["onStartup"],
-		provides: ["buffer:piece-table", "history:loro"],
-		capabilities: ["piece-table", "loro-crdt", "snapshots"],
-	},
-	{
-		id: "longwang.four-seas-conpty",
-		name: "Four Seas ConPTY Shell",
-		hanzi: "四海終端",
-		version: "0.1.0",
-		author: "Longwang Core",
-		description:
-			"Native Windows PseudoConsole terminal host with multi-shell auto-discovery.",
-		kind: "builtin",
-		priority: 100,
-		sourcePath: "builtin://four-seas-conpty",
-		activationEvents: ["onStartup"],
-		provides: ["terminal:conpty"],
-		capabilities: ["conpty", "terminal"],
-	},
-];
 
 function toCString(str: string): { buf: Buffer; ptr: Pointer; byteLen: number } {
 	const raw = Buffer.from(str, "utf8");
@@ -228,6 +44,9 @@ export class ExtensionManager {
 		resolvedCapabilities: {},
 		resolvedCommands: [],
 		resolvedSnippets: [],
+		resolvedLanguages: [],
+		resolvedUiSlots: [],
+		resolvedGrammars: {},
 		conflicts: [],
 	};
 
@@ -290,6 +109,23 @@ export class ExtensionManager {
 		}
 	}
 
+	private applyLicenseState(record: LongwangExtensionRecord): LongwangExtensionRecord {
+		const savedLic = this.store.getExtensionLicense(record.id);
+		if (savedLic && record.license) {
+			record.license = {
+				...record.license,
+				entitled: savedLic.entitled,
+				tier: savedLic.tier,
+			};
+		}
+		if (record.license && !record.license.entitled) {
+			record.status = "license-locked";
+		} else if (record.status !== "error") {
+			record.status = record.enabled ? "active" : "disabled";
+		}
+		return record;
+	}
+
 	scanAll(workspaceRoot?: string): {
 		extensions: LongwangExtensionRecord[];
 		logs: ExtensionLogEntry[];
@@ -300,11 +136,13 @@ export class ExtensionManager {
 
 		for (const item of BUILTIN_EXTENSIONS) {
 			const enabled = this.isEnabledInStore(item.id);
-			this.extensions.set(item.id, {
+			const rec: LongwangExtensionRecord = {
 				...item,
+				license: item.license ? { ...item.license } : undefined,
 				enabled,
 				status: enabled ? "active" : "disabled",
-			});
+			};
+			this.extensions.set(item.id, this.applyLicenseState(rec));
 		}
 		this.log(
 			"longwang.core",
@@ -448,6 +286,8 @@ export class ExtensionManager {
 				author: parsed.author ?? "Community",
 				description: parsed.description ?? "Longwang .lwext extension pack",
 				kind: "lwext-pack",
+				category: parsed.category,
+				license: parsed.license,
 				priority: parsed.priority ?? 200,
 				sourcePath: filePath,
 				enabled,
@@ -457,7 +297,7 @@ export class ExtensionManager {
 				capabilities: parsed.capabilities ?? ["lwext-pack"],
 				contributions: parsed.contributions,
 			};
-			this.extensions.set(id, record);
+			this.extensions.set(id, this.applyLicenseState(record));
 			this.log(id, "info", `Loaded .lwext pack from ${filePath}`);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -486,8 +326,31 @@ export class ExtensionManager {
 		const existing = this.extensions.get(id);
 		if (existing && existing.status !== "error") {
 			existing.enabled = enabled;
-			existing.status = enabled ? "active" : "disabled";
+			this.applyLicenseState(existing);
 			this.log(id, "info", enabled ? "Extension enabled" : "Extension disabled");
+		}
+		this.recomputeResolution();
+		return this.getListAndLogs();
+	}
+
+	setLicense(id: string, entitled: boolean, tier?: LicenseTier, licenseKey?: string) {
+		const existing = this.extensions.get(id);
+		const resolvedTier = tier ?? existing?.license?.tier ?? "pro";
+		this.store.setExtensionLicense(id, entitled, resolvedTier, licenseKey);
+		if (existing) {
+			existing.license = {
+				...(existing.license ?? { tier: resolvedTier, entitled }),
+				tier: resolvedTier,
+				entitled,
+			};
+			this.applyLicenseState(existing);
+			this.log(
+				id,
+				entitled ? "info" : "warn",
+				entitled
+					? `License activated (${resolvedTier})`
+					: `Extension license locked (${resolvedTier})`,
+			);
 		}
 		this.recomputeResolution();
 		return this.getListAndLogs();
@@ -525,6 +388,12 @@ export class ExtensionManager {
 		const ext = this.extensions.get(id);
 		if (!ext || !ext.enabled) {
 			return { ok: false, output: `Extension ${id} is disabled or not found.` };
+		}
+		if (ext.license && !ext.license.entitled) {
+			return {
+				ok: false,
+				output: `Extension ${id} is license-locked (${ext.license.tier}). Unlock it in Extension Manager.`,
+			};
 		}
 
 		const dll = this.dllHandlers.get(id);

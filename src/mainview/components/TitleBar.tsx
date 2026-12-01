@@ -1,7 +1,9 @@
 import {
+	Code2,
 	Command,
 	Copy,
 	Film,
+	Flame,
 	Hammer,
 	Image as ImageIcon,
 	Maximize2,
@@ -36,6 +38,8 @@ export interface AppMenuGroup {
 
 export interface TitleBarProps {
 	menus: AppMenuGroup[];
+	ideMode: "polyglot" | "cpp-ide";
+	onSelectIdeMode: (mode: "polyglot" | "cpp-ide") => void;
 	backdropMode: BackdropMode;
 	showRealmBar: boolean;
 	showTerminal: boolean;
@@ -352,8 +356,38 @@ export default function TitleBar(props: TitleBarProps) {
 				</kbd>
 			</button>
 
-			{/* Right: Still/Video Switcher + Quick Actions + Custom Window Controls */}
+			{/* Right: Workbench Mode + Still/Video Switcher + Quick Actions + Custom Window Controls */}
 			<div class="flex items-center gap-1.5 h-full shrink-0 electrobun-webkit-app-region-no-drag">
+				<div class="flex items-center rounded-[var(--lw-radius)] border border-[var(--lw-border)] overflow-hidden bg-[var(--lw-btn-bg)]">
+					<button
+						type="button"
+						title="Polyglot Editor Studio Mode"
+						onClick={() => props.onSelectIdeMode("polyglot")}
+						class={`px-2 py-1 text-xs flex items-center gap-1 transition-all ${
+							props.ideMode === "polyglot"
+								? "bg-[var(--lw-btn-hover)] text-[var(--lw-jade)] font-semibold"
+								: "text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+						}`}
+					>
+						<Code2 class="w-3.5 h-3.5" />
+						<span class="hidden xl:inline">Polyglot</span>
+					</button>
+					<div class="w-px h-4 bg-[var(--lw-border)]" />
+					<button
+						type="button"
+						title="Dragon Kiln C++23 Full IDE Mode"
+						onClick={() => props.onSelectIdeMode("cpp-ide")}
+						class={`px-2 py-1 text-xs flex items-center gap-1 transition-all ${
+							props.ideMode === "cpp-ide"
+								? "lw-mode-pill-ide font-semibold"
+								: "text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+						}`}
+					>
+						<Flame class="w-3.5 h-3.5" />
+						<span class="hidden xl:inline">C++23 IDE</span>
+					</button>
+				</div>
+
 				<div class="flex items-center rounded-[var(--lw-radius)] border border-[var(--lw-border)] overflow-hidden bg-[var(--lw-btn-bg)]">
 					<button
 						type="button"

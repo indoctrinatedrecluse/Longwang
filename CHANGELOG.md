@@ -2,6 +2,24 @@
 
 All notable changes to **Longwang (龍王)** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Modular Language Extensions & License Gating**:
+  - Encapsulated **C/C++23** (`longwang.cpp-dragon-kiln`, Pro tier) plus **Rust**, **Go**, **Java**, **C#/.NET**, **Python**, **TypeScript/JavaScript**, **Elixir**, **Lua**, and **Web/Config** (`HTML/CSS/JSON/SQL/YAML/Markdown/CMake/Shell/PowerShell/TOML`) as distinct, conflict-resolved, license-gateable extensions using official CodeMirror/Lezer parsers (`@codemirror/lang-cpp`, `@codemirror/lang-rust`, `@codemirror/lang-go`, `@codemirror/lang-java`, `@replit/codemirror-lang-csharp`, `@codemirror/lang-python`, `@codemirror/lang-javascript`, `codemirror-lang-elixir`, `@codemirror/legacy-modes`).
+  - Locking or disabling any language extension immediately gates off its syntax highlighting, LSP activation, snippets, and runner execution.
+  - Added Category Filters and License Tier/Entitlement activation controls in the Extension Manager, plus SQLite persistence (`extension_licenses`).
+- **Polyglot Compiler/Runner & LSP Discovery (`polyglotRunner.ts`, `toolchainResolver.ts`, `lspClient.ts`)**:
+  - Auto-detects `cargo`/`rustc`, `go`, `javac`/`java`, `dotnet`, `python`, `bun`/`node`, `elixir`/`mix`, `lua`/`luajit`, `gdb`, `lldb`, `c++filt`, `objdump`, and `git` across `PATH` and fallback directories.
+  - Dynamic **Polyglot Runner** (`Ctrl+F5`) bottom tab executes the active file via its winning language extension.
+- **General & C++ IDE UI Extensions + Full Dragon Kiln IDE Mode**:
+  - **Workbench Mode Switcher** in TitleBar (`Polyglot` <-> `C++23 IDE`) with floating **Dragon Kiln PRO HUD** and sticky active C++ symbol scope readout.
+  - **Jade Scroll Minimap** (`@replit/codemirror-minimap`) overlay extension (`Alt+M`).
+  - **Mirror Tide Diff Studio** (`@codemirror/merge`) side-by-side modal (`Alt+D`) comparing active buffers against Disk, Git `HEAD`, or Loro Pearl Snapshots.
+  - **East Sea Git SCM Workbench** (`Ctrl+Shift+G`) with live `git status`, staging/unstaging, commits, diff launch, commit log, and status bar branch badge (`gitClient.ts`).
+  - **GDB/MI Step Debugger** (`Shift+F5`, `cppDebugger.ts`, `debugGutter.ts`) with clickable CodeMirror breakpoint orbs, `Continue`/`Step Over`/`Step Into`/`Step Out`, call stack frames, locals, watch expression evaluator, and MI console.
+  - **Compiler Explorer** (`ASM / Inc` tab) compiling active C++23 buffers to Intel x64 Assembly (`-S -masm=intel` / MSVC `/FAs`) or Preprocessed source with `c++filt` symbol demangling and `#include` inspection.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

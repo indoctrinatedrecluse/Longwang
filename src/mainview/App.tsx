@@ -1,12 +1,16 @@
 import {
 	ArrowLeftRight,
 	Blocks,
+	Bug,
 	ChevronRight,
 	FileCode2,
 	Flame,
 	FlaskConical,
 	FolderOpen,
+	GitBranch,
+	GitCompare,
 	Keyboard,
+	Layers,
 	Palette,
 	Pause,
 	Play,
@@ -14,6 +18,7 @@ import {
 	Wand2,
 	WrapText,
 	X,
+	Zap,
 } from "lucide-solid";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type {
@@ -21,6 +26,12 @@ import type {
 	ExtensionResolutionSummary,
 	LongwangExtensionRecord,
 } from "../shared/extensionTypes";
+import type {
+	CppAssemblyResult,
+	DebugSessionState,
+	GitRepoSummary,
+	PolyglotRunResult,
+} from "../shared/ideTypes";
 import type {
 	CppBuildResult,
 	CppOutlineResult,
@@ -37,6 +48,7 @@ import CodeMirrorPane, {
 	type IncrementalChange,
 } from "./components/CodeMirrorPane";
 import CommandPalette, { type PaletteCommand } from "./components/CommandPalette";
+import DiffMergeModal from "./components/DiffMergeModal";
 import ExtensionManagerModal from "./components/ExtensionManagerModal";
 import ShortcutsModal from "./components/ShortcutsModal";
 import Sidebar, { type SidebarTab } from "./components/Sidebar";
@@ -49,6 +61,7 @@ import { wireDialogLightDismiss } from "./lib/dialogUtils";
 import { LoroBufferManager } from "./lib/loroBuffer";
 import {
 	hostRpc,
+	onDbgState,
 	onLspDiagnostics,
 	onUpdateAvailable,
 } from "./lib/rpcClient";
@@ -117,6 +130,27 @@ export default function App() {
 	const [cppBuildResult, setCppBuildResult] = createSignal<CppBuildResult | null>(null);
 	const [cppBuilding, setCppBuilding] = createSignal(false);
 
+	// Workbench mode & UI Extension states
+	const [ideMode, setIdeMode] = createSignal<"polyglot" | "cpp-ide">("polyglot");
+	const [minimapPref, setMinimapPref] = createSignal(true);
+	const [diffModalOpen, setDiffModalOpen] = createSignal(false);
+	const [gitSummary, setGitSummary] = createSignal<GitRepoSummary | null>(null);
+	const [bottomTab, setBottomTab] = createSignal<"terminal" | "problems" | "runner">("terminal");
+	const [polyglotRunResult, setPolyglotRunResult] = createSignal<PolyglotRunResult | null>(null);
+	const [polyglotRunning, setPolyglotRunning] = createSignal(false);
+	const [breakpointsByFile, setBreakpointsByFile] = createSignal<Record<string, number[]>>({});
+	const [debugState, setDebugState] = createSignal<DebugSessionState>({
+		active: false,
+		paused: false,
+		gdbPath: null,
+		binaryPath: null,
+		currentFile: null,
+		currentLine: null,
+		frames: [],
+		locals: [],
+		consoleOutput: "",
+	});
+
 	// Extensions & Themes state
 	const [extensions, setExtensions] = createSignal<LongwangExtensionRecord[]>([]);
 	const [extensionLogs, setExtensionLogs] = createSignal<ExtensionLogEntry[]>([]);
@@ -128,6 +162,9 @@ export default function App() {
 			resolvedCapabilities: {},
 			resolvedCommands: [],
 			resolvedSnippets: [],
+			resolvedLanguages: [],
+			resolvedUiSlots: [],
+			resolvedGrammars: {},
 		});
 	const [themes, setThemes] = createSignal<LongwangTheme[]>([]);
 	const [activeThemeId, setActiveThemeId] = createSignal("east-sea-abyss");
@@ -175,6 +212,57 @@ export default function App() {
 		() => tabs().find((t) => t.path === activePath()) ?? null,
 	);
 	const activeIsCpp = createMemo(() => isCppFile(activePath()));
+	const activeLang = createMemo(() => {
+		const p = activePath();
+		return p ? resolveLanguage(p, extensionResolution().resolvedGrammars) : null;
+	});
+	const cppLangEnabled = createMemo(() =>
+		extensionResolution().resolvedLanguages.some((l) => l.id === "cpp"),
+	);
+	const hasSlot = (slotId: string) =>
+		extensionResolution().resolvedUiSlots.some((s) => s.id === slotId);
+	const minimapExtEnabled = createMemo(() => hasSlot("editor-minimap"));
+	const gitExtEnabled = createMemo(() => hasSlot("git-scm"));
+	const diffExtEnabled = createMemo(() => hasSlot("merge-diff"));
+	const runnerExtEnabled = createMemo(() => hasSlot("polyglot-runner"));
+	const gdbExtEnabled = createMemo(() => hasSlot("cpp-debugger"));
+	const asmExtEnabled = createMemo(() => hasSlot("cpp-explorer"));
+
+	const activeDebugLineForCurrentTab = createMemo(() => {
+		const st = debugState();
+		const cur = activePath();
+		if (!st.active || !st.paused || !st.currentFile || !st.currentLine || !cur) {
+			return null;
+		}
+		const normCur = cur.replace(/\\/g, "/").toLowerCase();
+		const normDbg = st.currentFile.replace(/\\/g, "/").toLowerCase();
+		if (
+			normCur === normDbg ||
+			normCur.endsWith(`/${normDbg.split("/").pop() ?? ""}`)
+		) {
+			return st.currentLine;
+		}
+		return null;
+	});
+
+	const allBreakpointsList = createMemo(() => {
+		const out: Array<{ filePath: string; line: number }> = [];
+		for (const [filePath, lines] of Object.entries(breakpointsByFile())) {
+			for (const line of lines) out.push({ filePath, line });
+		}
+		return out;
+	});
+
+	const activeStickyScope = createMemo(() => {
+		const outline = cppOutline();
+		const line = cursorPos().line;
+		if (!outline || !outline.symbols.length) return null;
+		let hit: { kind: string; name: string; line: number } | null = null;
+		for (const s of outline.symbols) {
+			if (s.line <= line) hit = s;
+		}
+		return hit;
+	});
 	const activeTheme = createMemo(
 		() =>
 			previewTheme() ??
@@ -324,16 +412,25 @@ export default function App() {
 	}
 
 	async function ensureLspForFile(filePath: string, text: string, version: number) {
-		const lang = resolveLanguage(filePath);
+		const lang = resolveLanguage(filePath, extensionResolution().resolvedGrammars);
+		if (lang.gatedOff) {
+			setLspStatus(lang.label);
+			return;
+		}
 		if (lang.languageId === "plaintext" || lang.languageId === "wren") {
 			setLspStatus(`${lang.label} · Lezer`);
 			return;
 		}
 		const root = workspaceRoot();
 		if (!root) return;
+		const langExt = extensionResolution().resolvedLanguages.find(
+			(l) => l.id === lang.languageId,
+		);
 		const started = await hostRpc.lspStart({
 			languageId: lang.languageId,
 			rootPath: root,
+			serverCommand: langExt?.lspServerCommand,
+			serverArgs: langExt?.lspServerArgs,
 		});
 		if (started.available) {
 			setLspStatus(`LSP: ${started.serverName}`);
@@ -349,6 +446,108 @@ export default function App() {
 		} else {
 			setLspStatus(`${lang.label} · Lezer`);
 		}
+	}
+
+	async function refreshGitSummary(root = workspaceRoot()) {
+		if (!root) return;
+		const summary = await hostRpc.gitSummary({ rootPath: root });
+		setGitSummary(summary);
+	}
+
+	async function handleRunPolyglot() {
+		const tab = activeTab();
+		if (!tab) {
+			showToast("Open a file first to run it");
+			return;
+		}
+		if (tab.dirty) await saveActiveFile();
+		const lang = resolveLanguage(tab.path, extensionResolution().resolvedGrammars);
+		setPolyglotRunning(true);
+		setShowTerminal(true);
+		setBottomTab("runner");
+		try {
+			const res = await hostRpc.polyglotRun({
+				filePath: tab.path,
+				languageId: lang.languageId,
+				rootPath: workspaceRoot(),
+				preferredCompilerId: preferredCompilerId() || undefined,
+				cppStandard: cppStandard(),
+			});
+			setPolyglotRunResult(res);
+			showToast(
+				res.ok
+					? `${lang.label} finished (${res.elapsedMs}ms)`
+					: res.error ?? `Run failed (exit ${res.exitCode})`,
+			);
+		} finally {
+			setPolyglotRunning(false);
+		}
+	}
+
+	function toggleBreakpoint(filePath: string, line: number) {
+		const current = breakpointsByFile()[filePath] ?? [];
+		const exists = current.includes(line);
+		const next = exists
+			? current.filter((l) => l !== line)
+			: [...current, line].sort((a, b) => a - b);
+		setBreakpointsByFile((prev) => ({ ...prev, [filePath]: next }));
+		if (!exists && debugState().active) {
+			void hostRpc.dbgAddBreakpoint({ filePath, line });
+		}
+	}
+
+	async function handleStartDebug() {
+		const tab = activeTab();
+		if (!tab || !isCppFile(tab.path)) {
+			showToast("Open a C/C++ file to launch GDB/MI debugger");
+			return;
+		}
+		if (!gdbExtEnabled()) {
+			showToast("Enable GDB/MI Debugger UI extension first");
+			return;
+		}
+		if (tab.dirty) await saveActiveFile();
+		setIdeMode("cpp-ide");
+		setShowSidebar(true);
+		setSidebarTab("cpp");
+		const st = await hostRpc.dbgStart({
+			targetPath: tab.path,
+			breakpoints: allBreakpointsList(),
+		});
+		setDebugState(st);
+		showToast(st.active ? "GDB/MI debug session started" : "GDB launch failed");
+	}
+
+	async function handleDebugAction(
+		action: "continue" | "stepOver" | "stepInto" | "stepOut" | "stop",
+	) {
+		const st = await hostRpc.dbgAction({ action });
+		setDebugState(st);
+	}
+
+	async function handleExploreCpp(
+		mode: "assembly" | "preprocessed",
+		optLevel: "-O0" | "-O1" | "-O2" | "-O3",
+	): Promise<CppAssemblyResult> {
+		const tab = activeTab();
+		if (!tab || !isCppFile(tab.path)) {
+			return {
+				ok: false,
+				compilerUsed: "none",
+				optLevel,
+				mode,
+				output: "Open a C/C++ buffer first.",
+				elapsedMs: 0,
+				demangled: false,
+			};
+		}
+		return hostRpc.cppExplorer({
+			filePath: tab.path,
+			source: tab.text,
+			mode,
+			optLevel,
+			preferredCompilerId: preferredCompilerId() || undefined,
+		});
 	}
 
 	async function openFile(path: string, line?: number, col?: number) {
@@ -759,6 +958,7 @@ export default function App() {
 		await refreshCppInfo(res.workspaceRoot);
 		const extRes = await hostRpc.extList({ rootPath: res.workspaceRoot });
 		applyExtPayload(extRes);
+		void refreshGitSummary(res.workspaceRoot);
 		showToast(`Workspace: ${res.workspaceRoot}`);
 	}
 
@@ -883,6 +1083,17 @@ export default function App() {
 			label: `${cmd.extensionId}: ${cmd.title}`,
 			shortcut: cmd.shortcut,
 			run: async () => {
+				if (cmd.id === "cpp-build-release") return void handleCppBuild("Release");
+				if (cmd.id === "cpp-run-file") return void handleCppRunSingle();
+				if (cmd.id === "toggle-minimap") return setMinimapPref((v) => !v);
+				if (cmd.id === "open-git-scm") {
+					setShowSidebar(true);
+					setSidebarTab("git");
+					return;
+				}
+				if (cmd.id === "open-diff-view") return setDiffModalOpen(true);
+				if (cmd.id === "run-active-polyglot") return void handleRunPolyglot();
+				if (cmd.id === "cpp-debug-start") return void handleStartDebug();
 				const res = await hostRpc.extRun({
 					id: cmd.extensionId,
 					commandId: cmd.id,
@@ -896,6 +1107,18 @@ export default function App() {
 				showToast(res.output ? res.output.split("\n")[0] : `Ran ${cmd.title}`);
 			},
 		})),
+		...(toolchainReport()?.languageToolchains.map((lt) => ({
+			id: `langtool:${lt.languageId}:${lt.toolId}`,
+			category: "TOOLCHAIN",
+			label: `Toolchain: Run Active File via ${lt.name} (${lt.source})`,
+			run: () => void handleRunPolyglot(),
+		})) ?? []),
+		{ id: "mode-toggle", category: "VIEW", label: `Workbench: Switch to ${ideMode() === "cpp-ide" ? "Polyglot Studio" : "Dragon Kiln C++23 IDE"} Mode`, run: () => { const next = ideMode() === "cpp-ide" ? "polyglot" : "cpp-ide"; setIdeMode(next); if (next === "cpp-ide") { setShowSidebar(true); setSidebarTab("cpp"); } } },
+		{ id: "git-scm", category: "GIT", label: "Git: Open East Sea Git SCM Workbench", shortcut: "Ctrl+Shift+G", run: () => { setShowSidebar(true); setSidebarTab("git"); void refreshGitSummary(); } },
+		{ id: "diff-merge", category: "EDIT", label: "Diff: Open Mirror Tide Side-by-Side Diff Studio", shortcut: "Alt+D", run: () => setDiffModalOpen(true) },
+		{ id: "polyglot-run", category: "RUN", label: "Run: Execute Active File (Polyglot Engine)", shortcut: "Ctrl+F5", run: () => void handleRunPolyglot() },
+		{ id: "gdb-start", category: "C++", label: "Debug: Compile (-g) & Start GDB/MI Step Debugger", shortcut: "Shift+F5", run: () => void handleStartDebug() },
+		{ id: "minimap-toggle", category: "VIEW", label: `Editor: ${minimapPref() ? "Hide" : "Show"} Jade Scroll Minimap`, shortcut: "Alt+M", run: () => setMinimapPref((v) => !v) },
 		{ id: "search", category: "SEARCH", label: "Search: C++23 Multi-Threaded Find in Files", shortcut: "Ctrl+Shift+F", run: () => { setShowSidebar(true); setSidebarTab("search"); } },
 		{ id: "wren", category: "WREN", label: "Wren: Open Wren Oracles Studio", run: () => { setShowSidebar(true); setSidebarTab("wren"); } },
 		{ id: "crdt", category: "CRDT", label: "Loro: Open Night-Pearl CRDT & Piece Table Inspector", run: () => { setShowSidebar(true); setSidebarTab("crdt"); } },
@@ -1000,14 +1223,38 @@ export default function App() {
 			}
 		});
 
+		const unsubDbg = onDbgState((st) => {
+			setDebugState(st);
+			if (st.paused && st.currentFile && st.currentLine) {
+				setJumpTarget({ line: st.currentLine, col: 1, nonce: Date.now() });
+			}
+		});
+
 		const onGlobalKey = (e: KeyboardEvent) => {
 			const key = e.key.toLowerCase();
 			if (e.key === "F1") {
 				e.preventDefault();
 				void openUnifiedPalette(">");
+			} else if (e.shiftKey && e.key === "F5") {
+				e.preventDefault();
+				void handleStartDebug();
+			} else if (e.ctrlKey && e.key === "F5") {
+				e.preventDefault();
+				void handleRunPolyglot();
 			} else if (e.key === "F5") {
 				e.preventDefault();
 				void handleCppRunSingle();
+			} else if (e.ctrlKey && e.shiftKey && key === "g") {
+				e.preventDefault();
+				setShowSidebar(true);
+				setSidebarTab("git");
+				void refreshGitSummary();
+			} else if (e.altKey && key === "m") {
+				e.preventDefault();
+				setMinimapPref((v) => !v);
+			} else if (e.altKey && key === "d") {
+				e.preventDefault();
+				setDiffModalOpen(true);
 			} else if (e.ctrlKey && e.key === "Tab") {
 				e.preventDefault();
 				cycleTab(e.shiftKey ? -1 : 1);
@@ -1082,6 +1329,7 @@ export default function App() {
 		onCleanup(() => {
 			unsubDiag();
 			unsubUpdate();
+			unsubDbg();
 			window.removeEventListener("keydown", onGlobalKey);
 		});
 
@@ -1112,6 +1360,7 @@ export default function App() {
 		applyExtPayload(extRes);
 
 		await refreshCppInfo(startup.workspaceRoot);
+		void refreshGitSummary(startup.workspaceRoot);
 		const listed = await hostRpc.listWorkspaceFiles({
 			root: startup.workspaceRoot,
 		});
@@ -1143,6 +1392,14 @@ export default function App() {
 			<div class="relative z-10 h-full w-full flex flex-col overflow-hidden">
 				<TitleBar
 					menus={appMenus()}
+					ideMode={ideMode()}
+					onSelectIdeMode={(mode) => {
+						setIdeMode(mode);
+						if (mode === "cpp-ide") {
+							setShowSidebar(true);
+							setSidebarTab("cpp");
+						}
+					}}
 					backdropMode={backdropMode()}
 					showRealmBar={showRealmBar()}
 					showTerminal={showTerminal()}
@@ -1242,6 +1499,13 @@ export default function App() {
 							extensionResolution={extensionResolution()}
 							preferredCompilerId={preferredCompilerId()}
 							cppStandard={cppStandard()}
+							cppExtensionEnabled={cppLangEnabled()}
+							gdbExtensionEnabled={gdbExtEnabled()}
+							explorerExtensionEnabled={asmExtEnabled()}
+							gitExtensionEnabled={gitExtEnabled()}
+							debugState={debugState()}
+							breakpoints={allBreakpointsList()}
+							gitSummary={gitSummary()}
 							themes={themes()}
 							activeThemeId={activeThemeId()}
 							themesDir={themesDir()}
@@ -1352,6 +1616,31 @@ export default function App() {
 								).locations
 							}
 							onRunExecutableInPty={handleRunExeInPty}
+							onStartDebug={handleStartDebug}
+							onDebugAction={handleDebugAction}
+							onDebugEval={async (expr) => (await hostRpc.dbgEval({ expr })).value}
+							onRemoveBreakpoint={(fp, ln) => toggleBreakpoint(fp, ln)}
+							onExploreCpp={handleExploreCpp}
+							onRefreshGit={() => refreshGitSummary()}
+							onStageGit={async (relPath) => {
+								const res = await hostRpc.gitStage({ rootPath: workspaceRoot(), relPath });
+								if (!res.ok) showToast(res.error ?? "git add failed");
+								await refreshGitSummary();
+							}}
+							onUnstageGit={async (relPath) => {
+								const res = await hostRpc.gitUnstage({ rootPath: workspaceRoot(), relPath });
+								if (!res.ok) showToast(res.error ?? "git unstage failed");
+								await refreshGitSummary();
+							}}
+							onCommitGit={async (message) => {
+								const res = await hostRpc.gitCommit({ rootPath: workspaceRoot(), message });
+								showToast(res.ok ? "Git commit created" : res.output);
+								await refreshGitSummary();
+							}}
+							onDiffGitFile={(absPath) => {
+								void openFile(absPath).then(() => setDiffModalOpen(true));
+							}}
+							onOpenExtensionManager={() => setExtModalOpen(true)}
 							onToggleExtension={async (id, enabled) => {
 								const res = await hostRpc.extToggle({ id, enabled });
 								applyExtPayload(res);
@@ -1371,6 +1660,15 @@ export default function App() {
 									winnerId
 										? `Pinned ${winnerId} for ${conflictKey}`
 										: `Reset pin for ${conflictKey}`,
+								);
+							}}
+							onSetExtensionLicense={async (id, entitled, tier) => {
+								const res = await hostRpc.extSetLicense({ id, entitled, tier });
+								applyExtPayload(res);
+								showToast(
+									entitled
+										? `Activated license for ${id}`
+										: `Locked ${id} (${tier ?? "pro"} gate)`,
 								);
 							}}
 							onRunExtension={async (id) => {
@@ -1470,6 +1768,42 @@ export default function App() {
 							</div>
 
 							<div class="flex items-center gap-1 px-2 border-l border-[var(--lw-border)] shrink-0">
+								<Show when={minimapExtEnabled()}>
+									<button
+										type="button"
+										title="Toggle Jade Scroll Minimap (Alt+M)"
+										onClick={() => setMinimapPref((v) => !v)}
+										class={`p-1 rounded-[calc(var(--lw-radius)-2px)] text-[11px] ${
+											minimapPref()
+												? "text-[var(--lw-jade)] bg-[var(--lw-btn-hover)]"
+												: "text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+										}`}
+									>
+										<Layers class="w-3.5 h-3.5" />
+									</button>
+								</Show>
+								<Show when={diffExtEnabled() && activeTab()}>
+									<button
+										type="button"
+										title="Mirror Tide Side-by-Side Diff (Alt+D)"
+										onClick={() => setDiffModalOpen(true)}
+										class="p-1 rounded-[calc(var(--lw-radius)-2px)] text-[var(--lw-muted)] hover:text-[var(--lw-jade)]"
+									>
+										<GitCompare class="w-3.5 h-3.5" />
+									</button>
+								</Show>
+								<Show when={runnerExtEnabled() && activeTab()}>
+									<button
+										type="button"
+										title="Run Active File via Polyglot Engine (Ctrl+F5)"
+										disabled={polyglotRunning()}
+										onClick={() => void handleRunPolyglot()}
+										class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-[var(--lw-jade)] flex items-center gap-1"
+									>
+										<Zap class="w-3 h-3" />
+										<span>Exec</span>
+									</button>
+								</Show>
 								<button
 									type="button"
 									title="Toggle Word Wrap (Alt+Z)"
@@ -1512,6 +1846,17 @@ export default function App() {
 										<Play class="w-3 h-3" />
 										<span>Run</span>
 									</button>
+									<Show when={gdbExtEnabled()}>
+										<button
+											type="button"
+											title="Compile (-g) & Debug with GDB/MI (Shift+F5)"
+											onClick={() => void handleStartDebug()}
+											class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-rose-400 flex items-center gap-1"
+										>
+											<Bug class="w-3 h-3" />
+											<span>Debug</span>
+										</button>
+									</Show>
 									<Show when={cppInfo()?.hasTests}>
 										<button
 											type="button"
@@ -1527,6 +1872,85 @@ export default function App() {
 								</Show>
 							</div>
 						</div>
+
+						{/* Flashy Dragon Kiln C++23 Full IDE HUD Bar */}
+						<Show when={ideMode() === "cpp-ide"}>
+							<div class="px-3 py-1.5 lw-kiln-hud flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+								<div class="flex items-center gap-2">
+									<span class="px-1.5 py-0.5 rounded bg-[var(--lw-amber)] text-[#140802] font-bold tracking-wider text-[10px]">
+										DRAGON KILN PRO
+									</span>
+									<select
+										aria-label="HUD C++ Compiler"
+										value={preferredCompilerId() || cppInfo()?.toolchain.activeCompilerId || ""}
+										onChange={(e) => {
+											setPreferredCompilerId(e.currentTarget.value);
+											void refreshCppInfo();
+										}}
+										class="px-1.5 py-0.5 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] font-mono-code text-[11px]"
+									>
+										<For each={cppInfo()?.toolchain.compilers ?? []}>
+											{(comp) => <option value={comp.id}>{comp.name}</option>}
+										</For>
+									</select>
+									<select
+										aria-label="HUD C++ Standard"
+										value={cppStandard()}
+										onChange={(e) =>
+											setCppStandard(
+												e.currentTarget.value as "c++23" | "c++20" | "c++17",
+											)
+										}
+										class="px-1.5 py-0.5 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] font-mono-code text-[var(--lw-jade)]"
+									>
+										<option value="c++23">C++23</option>
+										<option value="c++20">C++20</option>
+										<option value="c++17">C++17</option>
+									</select>
+									<Show when={activeStickyScope()}>
+										{(sc) => (
+											<span class="hidden md:inline font-mono-code text-[var(--lw-jade)]">
+												in {sc().kind} {sc().name}
+											</span>
+										)}
+									</Show>
+								</div>
+								<div class="flex items-center gap-1.5">
+									<button
+										type="button"
+										disabled={cppBuilding()}
+										onClick={() => void handleCppBuild("Debug")}
+										class="px-2 py-0.5 rounded lw-btn-theme font-medium"
+									>
+										Build Debug
+									</button>
+									<button
+										type="button"
+										disabled={cppBuilding()}
+										onClick={() => void handleCppRunSingle()}
+										class="px-2 py-0.5 rounded lw-btn-amber font-semibold"
+									>
+										Run F5
+									</button>
+									<Show when={gdbExtEnabled()}>
+										<button
+											type="button"
+											onClick={() => void handleStartDebug()}
+											class="px-2 py-0.5 rounded border border-rose-500/50 bg-rose-500/15 text-rose-300 font-medium"
+										>
+											{debugState().active ? "Restart GDB" : "Debug Shift+F5"}
+										</button>
+									</Show>
+									<button
+										type="button"
+										onClick={() => void handleCppCreateCompanion()}
+										class="px-2 py-0.5 rounded lw-btn-theme"
+									>
+										+ H/CPP Pair
+									</button>
+								</div>
+							</div>
+						</Show>
 
 						{/* Breadcrumbs Strip */}
 						<Show when={activeBreadcrumbs().length > 0}>
@@ -1649,6 +2073,10 @@ export default function App() {
 										activeTheme={activeTheme()}
 										extensions={extensions()}
 										resolvedSnippets={extensionResolution().resolvedSnippets}
+										resolvedGrammars={extensionResolution().resolvedGrammars}
+										minimapEnabled={minimapExtEnabled() && minimapPref()}
+										breakpoints={breakpointsByFile()[tab().path] ?? []}
+										debugLine={activeDebugLineForCurrentTab()}
 										wordWrap={wordWrap()}
 										fontSize={fontSize()}
 										jumpToLine={jumpTarget()}
@@ -1658,6 +2086,7 @@ export default function App() {
 										}
 										onSaveRequest={() => void saveActiveFile()}
 										onGoToDefinition={(sym) => void handleGoToDefinition(sym)}
+										onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
 									/>
 								)}
 							</Show>
@@ -1678,6 +2107,13 @@ export default function App() {
 								shells={toolchainReport()?.shells ?? []}
 								selectedShellId={selectedShellId()}
 								onSelectShell={(sid) => setSelectedShellId(sid)}
+								activeTab={bottomTab()}
+								onTabChange={setBottomTab}
+								runnerEnabled={runnerExtEnabled()}
+								languageToolchains={toolchainReport()?.languageToolchains ?? []}
+								polyglotRunResult={polyglotRunResult()}
+								polyglotRunning={polyglotRunning()}
+								onRunPolyglot={handleRunPolyglot}
 								onJumpToDiagnostic={(fp, line, col) =>
 									void openFile(fp, line, col)
 								}
@@ -1691,10 +2127,38 @@ export default function App() {
 				<footer class="h-6 px-3 border-t border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass flex items-center justify-between text-[11px] font-mono-code text-[var(--lw-muted)] shrink-0">
 					<div class="flex items-center gap-3 min-w-0">
 						<span class="text-[var(--lw-amber)] font-semibold">LONGWANG 龍王</span>
+						<Show when={gitExtEnabled() && gitSummary()?.isRepo}>
+							<button
+								type="button"
+								onClick={() => {
+									setShowSidebar(true);
+									setSidebarTab("git");
+									void refreshGitSummary();
+								}}
+								class="flex items-center gap-1 text-[var(--lw-jade)] hover:underline"
+								title="Open East Sea Git SCM"
+							>
+								<GitBranch class="w-3 h-3" />
+								<span>{gitSummary()?.branch}</span>
+							</button>
+						</Show>
+						<Show when={activeLang()}>
+							{(lang) => (
+								<span
+									class={
+										lang().gatedOff
+											? "text-[var(--lw-amber)] font-semibold"
+											: "text-[var(--lw-text)]"
+									}
+								>
+									{lang().label}
+								</span>
+							)}
+						</Show>
 						<span class="truncate">{lspStatus()}</span>
 						<Show when={activeTab()}>
 							{(t) => (
-								<span>
+								<span class="hidden md:inline">
 									PieceTable: {t().stats.pieces} spans · {t().stats.lines} lines
 								</span>
 							)}
@@ -1800,6 +2264,15 @@ export default function App() {
 							: `Reset pin for ${conflictKey}`,
 					);
 				}}
+				onSetLicense={async (id, entitled, tier) => {
+					const res = await hostRpc.extSetLicense({ id, entitled, tier });
+					applyExtPayload(res);
+					showToast(
+						entitled
+							? `Activated license for ${id}`
+							: `Locked ${id} (${tier ?? "pro"} gate)`,
+					);
+				}}
 				onRun={async (id) => {
 					const res = await hostRpc.extRun({
 						id,
@@ -1873,6 +2346,32 @@ export default function App() {
 				initialResult={updateResult()}
 				onResultUpdate={setUpdateResult}
 				onClose={() => setUpdaterModalOpen(false)}
+			/>
+
+			<DiffMergeModal
+				open={diffModalOpen()}
+				filePath={activeTab()?.path ?? null}
+				liveText={activeTab()?.text ?? ""}
+				savedText={activeTab()?.savedText ?? ""}
+				snapshots={snapshots()}
+				activeTheme={activeTheme()}
+				resolvedGrammars={extensionResolution().resolvedGrammars}
+				onLoadGitHead={async (absPath) => {
+					const root = workspaceRoot().replace(/\\/g, "/").replace(/\/$/, "");
+					const norm = absPath.replace(/\\/g, "/");
+					const rel = norm.startsWith(`${root}/`)
+						? norm.slice(root.length + 1)
+						: absPath;
+					const res = await hostRpc.gitShowHead({
+						rootPath: workspaceRoot(),
+						relPath: rel,
+					});
+					return res.ok ? res.text : null;
+				}}
+				onLoadSnapshotText={(snap) =>
+					loro.restoreFromSnapshotBase64(snap.filePath, snap.snapshotBase64).text
+				}
+				onClose={() => setDiffModalOpen(false)}
 			/>
 
 			{/* Native Top-Layer Modal for Creating a File / Folder */}

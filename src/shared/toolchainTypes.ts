@@ -20,6 +20,15 @@ export interface ResolvedShell {
 	source: "PATH" | "fallback-dir";
 }
 
+export interface ResolvedLanguageToolchain {
+	languageId: string;
+	toolId: string;
+	name: string;
+	executablePath: string;
+	source: "PATH" | "vswhere" | "fallback-dir";
+	version: string;
+}
+
 export interface ToolchainResolutionReport {
 	compilers: ResolvedCompiler[];
 	activeCompilerId: string;
@@ -32,5 +41,10 @@ export interface ToolchainResolutionReport {
 	clangdPath: string | null;
 	clangFormatPath: string | null;
 	gdbPath: string | null;
+	lldbPath: string | null;
+	cppfiltPath: string | null;
+	objdumpPath: string | null;
+	gitPath: string | null;
+	languageToolchains: ResolvedLanguageToolchain[];
 	searchedPaths: string[];
 }

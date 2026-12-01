@@ -1,4 +1,5 @@
 import { Electroview } from "electrobun/view";
+import type { DebugSessionState } from "../../shared/ideTypes";
 import type { LongwangRPCSchema, LspDiagnostic } from "../../shared/rpcSchema";
 import type { UpdateCheckResult } from "../../shared/updaterTypes";
 
@@ -9,14 +10,16 @@ type DiagnosticsListener = (payload: {
 	diagnostics: LspDiagnostic[];
 }) => void;
 type UpdateListener = (payload: UpdateCheckResult) => void;
+type DebugListener = (payload: DebugSessionState) => void;
 
 const ptyOutputListeners = new Set<PtyOutputListener>();
 const ptyExitListeners = new Set<PtyExitListener>();
 const diagnosticsListeners = new Set<DiagnosticsListener>();
 const updateListeners = new Set<UpdateListener>();
+const debugListeners = new Set<DebugListener>();
 
 const rpc = Electroview.defineRPC<LongwangRPCSchema>({
-	maxRequestTime: 15000,
+	maxRequestTime: 30000,
 	handlers: {
 		messages: {
 			ptyOutput: (payload) => {
@@ -30,6 +33,9 @@ const rpc = Electroview.defineRPC<LongwangRPCSchema>({
 			},
 			updateAvailable: (payload) => {
 				for (const fn of updateListeners) fn(payload);
+			},
+			dbgState: (payload) => {
+				for (const fn of debugListeners) fn(payload);
 			},
 		},
 	},
@@ -56,4 +62,9 @@ export function onLspDiagnostics(fn: DiagnosticsListener): () => void {
 export function onUpdateAvailable(fn: UpdateListener): () => void {
 	updateListeners.add(fn);
 	return () => updateListeners.delete(fn);
+}
+
+export function onDbgState(fn: DebugListener): () => void {
+	debugListeners.add(fn);
+	return () => debugListeners.delete(fn);
 }

@@ -37,9 +37,18 @@ import {
 	scaffoldCpp23Project,
 	writeClangFormatConfig,
 } from "./cppIde";
+import { CppDebuggerManager } from "./cppDebugger";
 import { getCppCompletions, getCppHoverMarkdown } from "./cppLanguageIntel";
 import { ExtensionManager } from "./extensionManager";
+import {
+	getGitRepoSummary,
+	gitCommit,
+	gitShowFileHead,
+	gitStageFile,
+	gitUnstageFile,
+} from "./gitClient";
 import { LspManager } from "./lspClient";
+import { compileCppExplorer, runPolyglotFile } from "./polyglotRunner";
 import {
 	NativeConPty,
 	NativePieceTable,
@@ -76,6 +85,12 @@ const lspManager = new LspManager((filePath, diagnostics) => {
 	} catch {
 		// Webview may not be ready yet
 	}
+});
+
+const dbgManager = new CppDebuggerManager((dbgState) => {
+	try {
+		rpc.send.dbgState(dbgState);
+	} catch {}
 });
 
 let mainWindow: BrowserWindow<any> | null = null;
@@ -378,8 +393,23 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return { ok: true };
 			},
 
-			lspStart: ({ languageId, rootPath }) => {
-				return lspManager.startServer(languageId, rootPath);
+			lspStart: ({ languageId, rootPath, serverCommand, serverArgs }) => {
+				const resolvedLangs =
+					extensionManager.getListAndLogs().resolution.resolvedLanguages;
+				const langExt = resolvedLangs.find((l) => l.id === languageId);
+				if (languageId !== "plaintext" && !langExt && resolvedLangs.length > 0) {
+					return {
+						available: false,
+						serverName: "Extension Locked/Disabled",
+						reason: `Enable or unlock the "${languageId}" extension to activate LSP & grammar.`,
+					};
+				}
+				return lspManager.startServer(
+					langExt?.lspLanguageId ?? languageId,
+					rootPath,
+					serverCommand ?? langExt?.lspServerCommand,
+					serverArgs ?? langExt?.lspServerArgs,
+				);
 			},
 
 			lspSyncDocument: async ({
@@ -400,6 +430,15 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 			},
 
 			lspCompletion: async ({ languageId, filePath, line, character, text }) => {
+				const resolvedLangs =
+					extensionManager.getListAndLogs().resolution.resolvedLanguages;
+				if (
+					languageId !== "plaintext" &&
+					resolvedLangs.length > 0 &&
+					!resolvedLangs.some((l) => l.id === languageId)
+				) {
+					return { items: [] };
+				}
 				const items = await lspManager.completion(
 					languageId,
 					filePath,
@@ -427,6 +466,15 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 			},
 
 			lspHover: async ({ languageId, filePath, line, character, text }) => {
+				const resolvedLangs =
+					extensionManager.getListAndLogs().resolution.resolvedLanguages;
+				if (
+					languageId !== "plaintext" &&
+					resolvedLangs.length > 0 &&
+					!resolvedLangs.some((l) => l.id === languageId)
+				) {
+					return { markdown: null };
+				}
 				const markdown = await lspManager.hover(
 					languageId,
 					filePath,
@@ -582,6 +630,97 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 
 			extPinConflict: ({ conflictKey, winnerId }) => {
 				return extensionManager.pinConflictWinner(conflictKey, winnerId);
+			},
+
+			extSetLicense: ({ id, entitled, tier, licenseKey }) => {
+				return extensionManager.setLicense(id, entitled, tier, licenseKey);
+			},
+
+			polyglotRun: ({
+				filePath,
+				languageId,
+				rootPath,
+				preferredCompilerId,
+				cppStandard,
+			}) => {
+				const resolvedLangs =
+					extensionManager.getListAndLogs().resolution.resolvedLanguages;
+				return runPolyglotFile(
+					filePath,
+					languageId,
+					rootPath,
+					resolvedLangs,
+					preferredCompilerId,
+					cppStandard,
+				);
+			},
+
+			cppExplorer: ({
+				filePath,
+				source,
+				mode,
+				optLevel,
+				preferredCompilerId,
+			}) => {
+				return compileCppExplorer(
+					filePath,
+					source,
+					mode,
+					optLevel,
+					preferredCompilerId,
+				);
+			},
+
+			gitSummary: ({ rootPath }) => {
+				return getGitRepoSummary(rootPath);
+			},
+
+			gitStage: ({ rootPath, relPath }) => {
+				return gitStageFile(rootPath, relPath);
+			},
+
+			gitUnstage: ({ rootPath, relPath }) => {
+				return gitUnstageFile(rootPath, relPath);
+			},
+
+			gitCommit: ({ rootPath, message }) => {
+				return gitCommit(rootPath, message);
+			},
+
+			gitShowHead: ({ rootPath, relPath }) => {
+				return gitShowFileHead(rootPath, relPath);
+			},
+
+			dbgStart: ({ targetPath, breakpoints }) => {
+				return dbgManager.start(targetPath, breakpoints);
+			},
+
+			dbgAction: ({ action }) => {
+				switch (action) {
+					case "continue":
+						dbgManager.continue();
+						return dbgManager.getState();
+					case "stepOver":
+						dbgManager.stepOver();
+						return dbgManager.getState();
+					case "stepInto":
+						dbgManager.stepInto();
+						return dbgManager.getState();
+					case "stepOut":
+						dbgManager.stepOut();
+						return dbgManager.getState();
+					case "stop":
+						return dbgManager.stop();
+				}
+			},
+
+			dbgEval: async ({ expr }) => {
+				return { value: await dbgManager.evaluate(expr) };
+			},
+
+			dbgAddBreakpoint: ({ filePath, line }) => {
+				dbgManager.setBreakpoint(filePath, line);
+				return { ok: true };
 			},
 
 			extRun: ({ id, bufferText, commandId }) => {

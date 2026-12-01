@@ -3,8 +3,15 @@ import type {
 	ConflictResolutionStrategy,
 	ExtensionLogEntry,
 	ExtensionResolutionSummary,
+	LicenseTier,
 	LongwangExtensionRecord,
 } from "./extensionTypes";
+import type {
+	CppAssemblyResult,
+	DebugSessionState,
+	GitRepoSummary,
+	PolyglotRunResult,
+} from "./ideTypes";
 import type { LongwangTheme } from "./themeTypes";
 import type { ToolchainResolutionReport } from "./toolchainTypes";
 import type {
@@ -253,7 +260,12 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				response: { ok: boolean };
 			};
 			lspStart: {
-				params: { languageId: string; rootPath: string };
+				params: {
+					languageId: string;
+					rootPath: string;
+					serverCommand?: string;
+					serverArgs?: string[];
+				};
 				response: { available: boolean; serverName: string; reason?: string };
 			};
 			lspSyncDocument: {
@@ -398,6 +410,80 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					resolution: ExtensionResolutionSummary;
 				};
 			};
+			extSetLicense: {
+				params: {
+					id: string;
+					entitled: boolean;
+					tier?: LicenseTier;
+					licenseKey?: string;
+				};
+				response: {
+					extensions: LongwangExtensionRecord[];
+					logs: ExtensionLogEntry[];
+					resolution: ExtensionResolutionSummary;
+				};
+			};
+			polyglotRun: {
+				params: {
+					filePath: string;
+					languageId: string;
+					rootPath: string;
+					preferredCompilerId?: string;
+					cppStandard?: "c++23" | "c++20" | "c++17";
+				};
+				response: PolyglotRunResult;
+			};
+			cppExplorer: {
+				params: {
+					filePath: string;
+					source: string;
+					mode: "assembly" | "preprocessed";
+					optLevel: "-O0" | "-O1" | "-O2" | "-O3";
+					preferredCompilerId?: string;
+				};
+				response: CppAssemblyResult;
+			};
+			gitSummary: {
+				params: { rootPath: string };
+				response: GitRepoSummary;
+			};
+			gitStage: {
+				params: { rootPath: string; relPath: string };
+				response: { ok: boolean; error?: string };
+			};
+			gitUnstage: {
+				params: { rootPath: string; relPath: string };
+				response: { ok: boolean; error?: string };
+			};
+			gitCommit: {
+				params: { rootPath: string; message: string };
+				response: { ok: boolean; output: string };
+			};
+			gitShowHead: {
+				params: { rootPath: string; relPath: string };
+				response: { ok: boolean; text: string; error?: string };
+			};
+			dbgStart: {
+				params: {
+					targetPath: string;
+					breakpoints: Array<{ filePath: string; line: number }>;
+				};
+				response: DebugSessionState;
+			};
+			dbgAction: {
+				params: {
+					action: "continue" | "stepOver" | "stepInto" | "stepOut" | "stop";
+				};
+				response: DebugSessionState;
+			};
+			dbgEval: {
+				params: { expr: string };
+				response: { value: string };
+			};
+			dbgAddBreakpoint: {
+				params: { filePath: string; line: number };
+				response: { ok: boolean };
+			};
 			extRun: {
 				params: { id: string; bufferText: string; commandId?: string };
 				response: { ok: boolean; output: string; transformedText?: string };
@@ -480,6 +566,7 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 			ptyExit: { ptyId: number };
 			lspDiagnostics: { filePath: string; diagnostics: LspDiagnostic[] };
 			updateAvailable: UpdateCheckResult;
+			dbgState: DebugSessionState;
 		};
 	};
 }

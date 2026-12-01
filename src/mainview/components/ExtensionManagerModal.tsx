@@ -4,6 +4,7 @@ import type {
 	ConflictResolutionStrategy,
 	ExtensionLogEntry,
 	ExtensionResolutionSummary,
+	LicenseTier,
 	LongwangExtensionRecord,
 } from "../../shared/extensionTypes";
 import { wireDialogLightDismiss } from "../lib/dialogUtils";
@@ -18,6 +19,11 @@ export interface ExtensionManagerModalProps {
 	onToggle: (id: string, enabled: boolean) => Promise<void>;
 	onSetStrategy: (strategy: ConflictResolutionStrategy) => Promise<void>;
 	onPinConflictWinner: (conflictKey: string, winnerId: string | null) => Promise<void>;
+	onSetLicense: (
+		id: string,
+		entitled: boolean,
+		tier?: LicenseTier,
+	) => Promise<void>;
 	onRun: (id: string) => Promise<{ ok: boolean; output: string }>;
 	onCreateSample: (name: string) => Promise<void>;
 	onRescan: () => Promise<void>;
@@ -79,6 +85,7 @@ export default function ExtensionManagerModal(props: ExtensionManagerModalProps)
 					onToggle={props.onToggle}
 					onSetStrategy={props.onSetStrategy}
 					onPinConflictWinner={props.onPinConflictWinner}
+					onSetLicense={props.onSetLicense}
 					onRun={props.onRun}
 					onCreateSample={props.onCreateSample}
 					onRescan={props.onRescan}

@@ -23,6 +23,17 @@ const SERVER_SPECS: Record<string, LspServerSpec[]> = {
 		{ command: "pylsp", args: [] },
 	],
 	rust: [{ command: "rust-analyzer", args: [] }],
+	go: [{ command: "gopls", args: [] }],
+	java: [{ command: "jdtls", args: [] }],
+	csharp: [
+		{ command: "csharp-ls", args: [] },
+		{ command: "OmniSharp", args: ["-lsp"] },
+	],
+	elixir: [
+		{ command: "elixir-ls", args: [] },
+		{ command: "language_server.bat", args: [] },
+	],
+	lua: [{ command: "lua-language-server", args: [] }],
 };
 
 interface ActiveServer {
@@ -64,6 +75,8 @@ export class LspManager {
 	async startServer(
 		languageId: string,
 		rootPath: string,
+		customCommand?: string,
+		customArgs?: string[],
 	): Promise<{ available: boolean; serverName: string; reason?: string }> {
 		const normalizedLang =
 			languageId === "tsx" || languageId === "jsx" ? "typescript" : languageId;
@@ -72,8 +85,10 @@ export class LspManager {
 			return { available: true, serverName: existing.serverName };
 		}
 
-		const candidates = SERVER_SPECS[normalizedLang];
-		if (!candidates) {
+		const candidates = customCommand
+			? [{ command: customCommand, args: customArgs ?? [] }, ...(SERVER_SPECS[normalizedLang] ?? [])]
+			: SERVER_SPECS[normalizedLang];
+		if (!candidates || candidates.length === 0) {
 			return {
 				available: false,
 				serverName: "Lezer Built-in",

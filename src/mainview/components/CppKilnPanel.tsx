@@ -1,27 +1,36 @@
 import {
 	ArrowLeftRight,
 	Braces,
+	Bug,
+	Cpu,
 	Eraser,
 	FileCode2,
 	FilePlus2,
 	FlaskConical,
 	FolderPlus,
 	Hammer,
+	Lock,
 	Play,
 	Search,
 	Wand2,
 } from "lucide-solid";
 import { For, Show, createSignal } from "solid-js";
+import type { CppAssemblyResult, DebugSessionState } from "../../shared/ideTypes";
 import type {
 	CppBuildResult,
 	CppOutlineResult,
 	CppProjectInfo,
 	CppSymbolLocation,
 } from "../../shared/rpcSchema";
+import CompilerExplorerPanel from "./CompilerExplorerPanel";
+import DebuggerPanel from "./DebuggerPanel";
 
 export interface CppKilnPanelProps {
 	activeFile: string | null;
 	activeIsCpp: boolean;
+	cppExtensionEnabled: boolean;
+	gdbExtensionEnabled: boolean;
+	explorerExtensionEnabled: boolean;
 	cppInfo: CppProjectInfo | null;
 	cppOutline: CppOutlineResult | null;
 	cppBuildResult: CppBuildResult | null;
@@ -30,6 +39,19 @@ export interface CppKilnPanelProps {
 	onSelectCompiler: (compilerId: string) => void;
 	cppStandard: "c++23" | "c++20" | "c++17";
 	onSelectCppStandard: (std: "c++23" | "c++20" | "c++17") => void;
+	debugState: DebugSessionState;
+	breakpoints: Array<{ filePath: string; line: number }>;
+	onStartDebug: () => Promise<void>;
+	onDebugAction: (
+		action: "continue" | "stepOver" | "stepInto" | "stepOut" | "stop",
+	) => Promise<void>;
+	onDebugEval: (expr: string) => Promise<string>;
+	onRemoveBreakpoint: (filePath: string, line: number) => void;
+	onExploreCpp: (
+		mode: "assembly" | "preprocessed",
+		optLevel: "-O0" | "-O1" | "-O2" | "-O3",
+	) => Promise<CppAssemblyResult>;
+	onOpenExtensionManager: () => void;
 	onOpenFile: (path: string, line?: number, col?: number) => void;
 	onCppBuild: (
 		config: "Debug" | "Release" | "RelWithDebInfo",
@@ -50,6 +72,7 @@ export interface CppKilnPanelProps {
 }
 
 export default function CppKilnPanel(props: CppKilnPanelProps) {
+	const [kilnTab, setKilnTab] = createSignal<"build" | "debug" | "explore">("build");
 	const [buildConfig, setBuildConfig] = createSignal<
 		"Debug" | "Release" | "RelWithDebInfo"
 	>("Release");
@@ -329,8 +352,117 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 				</Show>
 			</div>
 
-			{/* Scrollable C++ IDE Body */}
+			{/* Sub-tab Strip & Scrollable C++ IDE Body */}
+			<div class="grid grid-cols-3 border-b border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[10.5px] font-medium">
+				<button
+					type="button"
+					onClick={() => setKilnTab("build")}
+					class={`py-1.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+						kilnTab() === "build"
+							? "border-[var(--lw-amber)] text-[var(--lw-amber)]"
+							: "border-transparent text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+					}`}
+				>
+					<Hammer class="w-3 h-3" />
+					<span>Build &amp; Run</span>
+				</button>
+				<button
+					type="button"
+					onClick={() => setKilnTab("debug")}
+					class={`py-1.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+						kilnTab() === "debug"
+							? "border-[var(--lw-jade)] text-[var(--lw-jade)]"
+							: "border-transparent text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+					}`}
+				>
+					<Bug class="w-3 h-3" />
+					<span>GDB Debug</span>
+				</button>
+				<button
+					type="button"
+					onClick={() => setKilnTab("explore")}
+					class={`py-1.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+						kilnTab() === "explore"
+							? "border-[var(--lw-jade)] text-[var(--lw-jade)]"
+							: "border-transparent text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+					}`}
+				>
+					<Cpu class="w-3 h-3" />
+					<span>ASM / Inc</span>
+				</button>
+			</div>
+
 			<div class="flex-1 overflow-y-auto lw-scroll p-2.5 space-y-3">
+				<Show when={!props.cppExtensionEnabled}>
+					<div class="p-2.5 rounded border border-[var(--lw-amber)]/50 bg-[color-mix(in_srgb,var(--lw-amber)_10%,var(--lw-bg-void))] space-y-1.5 text-xs">
+						<div class="flex items-center gap-1.5 font-semibold text-[var(--lw-amber)]">
+							<Lock class="w-3.5 h-3.5" />
+							<span>C/C++23 Language Extension Disabled/Locked</span>
+						</div>
+						<p class="text-[11px] text-[var(--lw-muted)]">
+							Syntax highlighting, local STL IntelliSense, and C++ compilation are gated by <code>longwang.cpp-dragon-kiln</code>.
+						</p>
+						<button
+							type="button"
+							onClick={props.onOpenExtensionManager}
+							class="px-2.5 py-1 rounded bg-[var(--lw-amber)] text-[#140802] text-[11px] font-semibold"
+						>
+							Enable / Unlock in Extension Manager
+						</button>
+					</div>
+				</Show>
+
+				<Show when={kilnTab() === "debug"}>
+					<Show
+						when={props.gdbExtensionEnabled}
+						fallback={
+							<div class="p-2.5 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] space-y-1.5 text-[11px] text-[var(--lw-muted)]">
+								<div class="font-semibold text-[var(--lw-text)]">GDB Debugger UI Extension Disabled</div>
+								<p>Enable <code>longwang.ui-cpp-gdb-debugger</code> in Extension Manager.</p>
+								<button
+									type="button"
+									onClick={props.onOpenExtensionManager}
+									class="px-2 py-1 rounded border border-[var(--lw-jade)] text-[var(--lw-jade)]"
+								>
+									Open Extension Manager
+								</button>
+							</div>
+						}
+					>
+						<DebuggerPanel
+							state={props.debugState}
+							activeFile={props.activeFile}
+							breakpoints={props.breakpoints}
+							gdbAvailable={props.cppInfo?.toolchain.gdbPath ?? null}
+							onStart={props.onStartDebug}
+							onAction={props.onDebugAction}
+							onEval={props.onDebugEval}
+							onJump={(fp, ln) => props.onOpenFile(fp, ln, 1)}
+							onRemoveBreakpoint={props.onRemoveBreakpoint}
+						/>
+					</Show>
+				</Show>
+
+				<Show when={kilnTab() === "explore"}>
+					<Show
+						when={props.explorerExtensionEnabled}
+						fallback={
+							<div class="p-2.5 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] space-y-1.5 text-[11px] text-[var(--lw-muted)]">
+								<div class="font-semibold text-[var(--lw-text)]">ASM Explorer UI Extension Disabled</div>
+								<p>Enable <code>longwang.ui-cpp-compiler-explorer</code> in Extension Manager.</p>
+							</div>
+						}
+					>
+						<CompilerExplorerPanel
+							activeFile={props.activeFile}
+							activeIsCpp={props.activeIsCpp}
+							cppOutline={props.cppOutline}
+							onExplore={props.onExploreCpp}
+						/>
+					</Show>
+				</Show>
+
+				<Show when={kilnTab() === "build"}>
 				{/* Cross-Workspace Symbol Finder (F12 engine) */}
 				<form onSubmit={handleSymbolSearch} class="space-y-1.5">
 					<div class="text-[10px] uppercase tracking-wider text-[var(--lw-muted)] font-semibold">
@@ -491,6 +623,7 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 							</pre>
 						</div>
 					)}
+				</Show>
 				</Show>
 			</div>
 		</div>

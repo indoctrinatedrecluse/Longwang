@@ -1,7 +1,11 @@
-import { AlertTriangle, RotateCcw, Terminal as TerminalIcon, Trash2, X } from "lucide-solid";
+import { AlertTriangle, Play, RotateCcw, Terminal as TerminalIcon, Trash2, X, Zap } from "lucide-solid";
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import type { PolyglotRunResult } from "../../shared/ideTypes";
 import type { LspDiagnostic } from "../../shared/rpcSchema";
-import type { ResolvedShell } from "../../shared/toolchainTypes";
+import type {
+	ResolvedLanguageToolchain,
+	ResolvedShell,
+} from "../../shared/toolchainTypes";
 import { hostRpc, onPtyExit, onPtyOutput } from "../lib/rpcClient";
 
 export interface TerminalPanelProps {
@@ -10,6 +14,13 @@ export interface TerminalPanelProps {
 	shells: ResolvedShell[];
 	selectedShellId: string;
 	onSelectShell: (shellId: string) => void;
+	activeTab?: "terminal" | "problems" | "runner";
+	onTabChange?: (tab: "terminal" | "problems" | "runner") => void;
+	runnerEnabled?: boolean;
+	languageToolchains?: ResolvedLanguageToolchain[];
+	polyglotRunResult?: PolyglotRunResult | null;
+	polyglotRunning?: boolean;
+	onRunPolyglot?: () => Promise<void>;
 	onJumpToDiagnostic: (filePath: string, line: number, col: number) => void;
 	onClose: () => void;
 }
@@ -24,7 +35,12 @@ function stripAnsi(input: string): string {
 }
 
 export default function TerminalPanel(props: TerminalPanelProps) {
-	const [panelTab, setPanelTab] = createSignal<"terminal" | "problems">("terminal");
+	const [internalTab, setInternalTab] = createSignal<"terminal" | "problems" | "runner">("terminal");
+	const panelTab = () => props.activeTab ?? internalTab();
+	const setPanelTab = (tab: "terminal" | "problems" | "runner") => {
+		setInternalTab(tab);
+		props.onTabChange?.(tab);
+	};
 	const [ptyId, setPtyId] = createSignal<number | null>(null);
 	const [outputText, setOutputText] = createSignal<string>(
 		"Spawning Windows ConPTY (C++23)...\n",
@@ -178,6 +194,20 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 						<AlertTriangle class="w-3.5 h-3.5" />
 						<span>Problems ({allDiagnostics().length})</span>
 					</button>
+					<Show when={props.runnerEnabled !== false}>
+						<button
+							type="button"
+							onClick={() => setPanelTab("runner")}
+							class={`flex items-center gap-1.5 py-1 border-b-2 transition-colors ${
+								panelTab() === "runner"
+									? "border-[var(--lw-amber)] text-[var(--lw-amber)] font-medium"
+									: "border-transparent text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+							}`}
+						>
+							<Zap class="w-3.5 h-3.5" />
+							<span>Polyglot Runner</span>
+						</button>
+					</Show>
 				</div>
 
 				<div class="flex items-center gap-1.5">
@@ -310,6 +340,82 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 								</button>
 							)}
 						</For>
+					</Show>
+				</div>
+			</Show>
+
+			<Show when={panelTab() === "runner"}>
+				<div class="flex-1 overflow-y-auto lw-scroll p-2.5 space-y-2.5 bg-[var(--lw-bg-void)] text-xs">
+					<div class="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--lw-border)]">
+						<div class="text-[11px] text-[var(--lw-muted)]">
+							Executes active file via winning language extension &amp; detected compiler/runtime
+						</div>
+						<Show when={props.onRunPolyglot}>
+							<button
+								type="button"
+								disabled={props.polyglotRunning}
+								onClick={() => void props.onRunPolyglot?.()}
+								class="px-2.5 py-1 rounded bg-[var(--lw-amber)] text-[#140802] font-semibold flex items-center gap-1 text-[11px] disabled:opacity-45 shrink-0"
+							>
+								<Play class="w-3 h-3" />
+								{props.polyglotRunning ? "Running..." : "Run Active File (Ctrl+F5)"}
+							</button>
+						</Show>
+					</div>
+
+					<Show when={props.polyglotRunResult}>
+						{(res) => (
+							<div class="p-2 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)] space-y-1.5">
+								<div class="flex items-center justify-between text-[11px] font-mono-code">
+									<span class={res().ok ? "text-[var(--lw-jade)] font-semibold" : "text-rose-400 font-semibold"}>
+										{res().ok ? "EXIT 0" : `EXIT ${res().exitCode}`} · {res().languageId.toUpperCase()} · {res().toolUsed}
+									</span>
+									<span class="text-[var(--lw-muted)]">{res().elapsedMs}ms</span>
+								</div>
+								<Show when={res().commandLine}>
+									<div class="text-[10px] font-mono-code text-[var(--lw-muted)] truncate" title={res().commandLine}>
+										$ {res().commandLine}
+									</div>
+								</Show>
+								<Show when={res().error}>
+									<pre class="text-[11px] font-mono-code text-rose-400 whitespace-pre-wrap m-0">
+										{res().error}
+									</pre>
+								</Show>
+								<Show when={res().stdout}>
+									<pre class="max-h-28 overflow-y-auto lw-scroll text-[11px] font-mono-code text-[var(--lw-text)] whitespace-pre-wrap m-0">
+										{res().stdout}
+									</pre>
+								</Show>
+								<Show when={res().stderr}>
+									<pre class="max-h-24 overflow-y-auto lw-scroll text-[11px] font-mono-code text-rose-300 whitespace-pre-wrap m-0">
+										{res().stderr}
+									</pre>
+								</Show>
+							</div>
+						)}
+					</Show>
+
+					<Show when={(props.languageToolchains?.length ?? 0) > 0}>
+						<div class="space-y-1">
+							<div class="text-[10px] uppercase tracking-wider text-[var(--lw-muted)] font-semibold">
+								Auto-Detected Language Toolchains ({props.languageToolchains?.length ?? 0})
+							</div>
+							<div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+								<For each={props.languageToolchains ?? []}>
+									{(tc) => (
+										<div
+											title={`${tc.executablePath}\n${tc.version}`}
+											class="px-2 py-1 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)] text-[10.5px] font-mono-code truncate"
+										>
+											<span class="text-[var(--lw-jade)] font-semibold">{tc.languageId}</span>:{" "}
+											<span class="text-[var(--lw-text)]">{tc.name}</span>{" "}
+											<span class="text-[var(--lw-muted)]">({tc.source})</span>
+										</div>
+									)}
+								</For>
+							</div>
+						</div>
 					</Show>
 				</div>
 			</Show>

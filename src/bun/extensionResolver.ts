@@ -5,7 +5,10 @@ import type {
 	ExtensionResolutionSummary,
 	LongwangExtensionRecord,
 	ResolvedCommandEntry,
+	ResolvedGrammarBinding,
+	ResolvedLanguageEntry,
 	ResolvedSnippetEntry,
+	ResolvedUiSlotEntry,
 } from "../shared/extensionTypes";
 
 function computeEffectivePriority(
@@ -87,12 +90,20 @@ export function resolveExtensions(
 	strategy: ConflictResolutionStrategy,
 	userPins: Record<string, string>,
 ): ExtensionResolutionSummary {
-	const active = extensions.filter((e) => e.enabled && e.status === "active");
+	const active = extensions.filter(
+		(e) =>
+			e.enabled &&
+			e.status === "active" &&
+			(e.license ? e.license.entitled : true),
+	);
 
 	const capPool = new Map<string, Candidate<string>[]>();
 	const cmdPool = new Map<string, Candidate<ResolvedCommandEntry>[]>();
 	const snipPool = new Map<string, Candidate<ResolvedSnippetEntry>[]>();
 	const keyPool = new Map<string, Candidate<string>[]>();
+	const langPool = new Map<string, Candidate<ResolvedLanguageEntry>[]>();
+	const grammarPool = new Map<string, Candidate<ResolvedGrammarBinding>[]>();
+	const uiPool = new Map<string, Candidate<ResolvedUiSlotEntry>[]>();
 
 	for (const ext of active) {
 		const effectivePriority = computeEffectivePriority(ext, strategy);
@@ -132,6 +143,43 @@ export function resolveExtensions(
 			arr.push({ ext, payload: kb.commandId, effectivePriority });
 			keyPool.set(normKey, arr);
 		}
+
+		for (const lang of ext.contributions?.languages ?? []) {
+			const lArr = langPool.get(lang.id) ?? [];
+			lArr.push({
+				ext,
+				payload: { ...lang, extensionId: ext.id },
+				effectivePriority,
+			});
+			langPool.set(lang.id, lArr);
+
+			for (const fileExt of lang.fileExtensions) {
+				const normExt = fileExt.toLowerCase().replace(/^\./, "");
+				const gArr = grammarPool.get(normExt) ?? [];
+				gArr.push({
+					ext,
+					payload: {
+						fileExt: normExt,
+						grammarId: lang.grammarId,
+						languageId: lang.id,
+						label: lang.name,
+						extensionId: ext.id,
+					},
+					effectivePriority,
+				});
+				grammarPool.set(normExt, gArr);
+			}
+		}
+
+		for (const slot of ext.contributions?.uiSlots ?? []) {
+			const arr = uiPool.get(slot.id) ?? [];
+			arr.push({
+				ext,
+				payload: { ...slot, extensionId: ext.id },
+				effectivePriority,
+			});
+			uiPool.set(slot.id, arr);
+		}
 	}
 
 	const conflicts: ExtensionConflictRecord[] = [];
@@ -139,10 +187,18 @@ export function resolveExtensions(
 	const cmdWinners = resolvePool(cmdPool, "command", strategy, userPins, conflicts);
 	const snipWinners = resolvePool(snipPool, "snippet", strategy, userPins, conflicts);
 	resolvePool(keyPool, "keybinding", strategy, userPins, conflicts);
+	const langWinners = resolvePool(langPool, "language", strategy, userPins, conflicts);
+	const grammarWinners = resolvePool(grammarPool, "grammar", strategy, userPins, conflicts);
+	const uiWinners = resolvePool(uiPool, "ui-slot", strategy, userPins, conflicts);
 
 	const resolvedCapabilities: Record<string, string> = {};
 	for (const [cap, winner] of capWinners.entries()) {
 		resolvedCapabilities[cap] = winner.payload;
+	}
+
+	const resolvedGrammars: Record<string, ResolvedGrammarBinding> = {};
+	for (const [extName, winner] of grammarWinners.entries()) {
+		resolvedGrammars[extName] = winner.payload;
 	}
 
 	return {
@@ -150,6 +206,9 @@ export function resolveExtensions(
 		resolvedCapabilities,
 		resolvedCommands: [...cmdWinners.values()].map((v) => v.payload),
 		resolvedSnippets: [...snipWinners.values()].map((v) => v.payload),
+		resolvedLanguages: [...langWinners.values()].map((v) => v.payload),
+		resolvedUiSlots: [...uiWinners.values()].map((v) => v.payload),
+		resolvedGrammars,
 		conflicts,
 	};
 }

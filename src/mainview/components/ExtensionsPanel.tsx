@@ -1,17 +1,21 @@
 import {
 	Blocks,
 	Cpu,
+	Lock,
+	LockOpen,
 	Play,
 	Plus,
 	RefreshCw,
 	Scale,
 	TerminalSquare,
 } from "lucide-solid";
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import type {
 	ConflictResolutionStrategy,
+	ExtensionCategory,
 	ExtensionLogEntry,
 	ExtensionResolutionSummary,
+	LicenseTier,
 	LongwangExtensionRecord,
 } from "../../shared/extensionTypes";
 
@@ -23,6 +27,11 @@ export interface ExtensionsPanelProps {
 	onToggle: (id: string, enabled: boolean) => Promise<void>;
 	onSetStrategy: (strategy: ConflictResolutionStrategy) => Promise<void>;
 	onPinConflictWinner: (conflictKey: string, winnerId: string | null) => Promise<void>;
+	onSetLicense: (
+		id: string,
+		entitled: boolean,
+		tier?: LicenseTier,
+	) => Promise<void>;
 	onRun: (id: string) => Promise<{ ok: boolean; output: string }>;
 	onCreateSample: (name: string) => Promise<void>;
 	onRescan: () => Promise<void>;
@@ -32,6 +41,15 @@ export default function ExtensionsPanel(props: ExtensionsPanelProps) {
 	const [packName, setPackName] = createSignal("");
 	const [runOutput, setRunOutput] = createSignal<string | null>(null);
 	const [showLogs, setShowLogs] = createSignal(true);
+	const [categoryFilter, setCategoryFilter] = createSignal<
+		"all" | ExtensionCategory
+	>("all");
+
+	const filteredExtensions = createMemo(() => {
+		const f = categoryFilter();
+		if (f === "all") return props.extensions;
+		return props.extensions.filter((e) => (e.category ?? "tooling") === f);
+	});
 
 	async function handleCreatePack(e: Event) {
 		e.preventDefault();
@@ -117,9 +135,9 @@ export default function ExtensionsPanel(props: ExtensionsPanelProps) {
 					</div>
 					<div class="flex items-center justify-between text-[10px] font-mono-code text-[var(--lw-muted)]">
 						<span>
-							{props.resolution.resolvedCommands.length} cmds ·{" "}
-							{props.resolution.resolvedSnippets.length} snippets ·{" "}
-							{Object.keys(props.resolution.resolvedCapabilities).length} caps
+							{props.resolution.resolvedLanguages.length} langs ·{" "}
+							{props.resolution.resolvedUiSlots.length} ui ·{" "}
+							{props.resolution.resolvedSnippets.length} snips
 						</span>
 						<span
 							class={
@@ -130,6 +148,31 @@ export default function ExtensionsPanel(props: ExtensionsPanelProps) {
 						>
 							{props.resolution.conflicts.length} conflicts
 						</span>
+					</div>
+
+					{/* Category Filter Pills */}
+					<div class="flex flex-wrap gap-1 pt-1">
+						{(
+							[
+								["all", "All"],
+								["language", "Languages"],
+								["ui-editor", "Editor UI"],
+								["ui-ide", "C++ IDE UI"],
+								["tooling", "Core"],
+							] as const
+						).map(([key, label]) => (
+							<button
+								type="button"
+								onClick={() => setCategoryFilter(key)}
+								class={`px-2 py-0.5 text-[10px] rounded border transition-colors ${
+									categoryFilter() === key
+										? "border-[var(--lw-jade)] bg-[color-mix(in_srgb,var(--lw-jade)_18%,transparent)] text-[var(--lw-jade)] font-semibold"
+										: "border-[var(--lw-border)] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+								}`}
+							>
+								{label}
+							</button>
+						))}
 					</div>
 				</div>
 			</div>
@@ -195,13 +238,19 @@ export default function ExtensionsPanel(props: ExtensionsPanelProps) {
 					</div>
 				</Show>
 
-				<For each={props.extensions}>
+				<For each={filteredExtensions()}>
 					{(ext) => {
 						const runnable =
 							ext.kind === "native-dll" ||
-							(ext.contributions?.commands?.length ?? 0) > 0;
+							(ext.contributions?.commands?.some((c) => Boolean(c.wrenScript)) ?? false);
 						return (
-							<div class="p-2.5 rounded-lg border border-[var(--lw-border)] bg-[var(--lw-bg-void)] space-y-1.5">
+							<div
+								class={`p-2.5 rounded-lg border space-y-1.5 ${
+									ext.status === "license-locked"
+										? "border-[var(--lw-amber)]/50 bg-[color-mix(in_srgb,var(--lw-amber)_6%,var(--lw-bg-void))]"
+										: "border-[var(--lw-border)] bg-[var(--lw-bg-void)]"
+								}`}
+							>
 								<div class="flex items-start justify-between gap-2">
 									<div class="min-w-0">
 										<div class="flex items-center gap-1.5">
@@ -213,21 +262,68 @@ export default function ExtensionsPanel(props: ExtensionsPanelProps) {
 											</Show>
 											<span class="text-xs font-semibold truncate">{ext.name}</span>
 										</div>
-										<div class="text-[10px] font-mono-code text-[var(--lw-muted)]">
-											{ext.kind} · v{ext.version} · p{ext.priority} · {ext.status}
+										<div class="text-[10px] font-mono-code text-[var(--lw-muted)] flex items-center gap-1.5 flex-wrap">
+											<span>
+												{ext.category ?? ext.kind} · v{ext.version} · p{ext.priority}
+											</span>
+											<span
+												class={
+													ext.status === "license-locked"
+														? "text-[var(--lw-amber)] font-semibold"
+														: ext.status === "active"
+															? "text-[var(--lw-jade)]"
+															: "text-[var(--lw-muted)]"
+												}
+											>
+												[{ext.status}]
+											</span>
 										</div>
 									</div>
 
-									<input
-										type="checkbox"
-										checked={ext.enabled}
-										disabled={ext.status === "error"}
-										aria-label={`Toggle ${ext.name}`}
-										onChange={(e) =>
-											void props.onToggle(ext.id, e.currentTarget.checked)
-										}
-										class="mt-0.5 cursor-pointer"
-									/>
+									<div class="flex items-center gap-1.5 shrink-0">
+										<Show when={ext.license}>
+											{(lic) => (
+												<button
+													type="button"
+													title={
+														lic().entitled
+															? `Tier: ${lic().tier} (Entitled — click to simulate license lock)`
+															: `Locked (${lic().tier}) — click to activate license`
+													}
+													onClick={() =>
+														void props.onSetLicense(
+															ext.id,
+															!lic().entitled,
+															lic().tier,
+														)
+													}
+													class={`px-1.5 py-0.5 text-[9.5px] font-mono-code rounded border flex items-center gap-1 ${
+														lic().entitled
+															? "border-[var(--lw-jade)]/45 text-[var(--lw-jade)]"
+															: "border-[var(--lw-amber)] bg-[var(--lw-amber)]/20 text-[var(--lw-amber)] font-semibold"
+													}`}
+												>
+													<Show
+														when={lic().entitled}
+														fallback={<Lock class="w-2.5 h-2.5" />}
+													>
+														<LockOpen class="w-2.5 h-2.5" />
+													</Show>
+													{lic().tier.toUpperCase()}
+												</button>
+											)}
+										</Show>
+										<input
+											type="checkbox"
+											checked={ext.enabled}
+											disabled={ext.status === "error"}
+											aria-label={`Toggle ${ext.name}`}
+											onChange={(e) =>
+												void props.onToggle(ext.id, e.currentTarget.checked)
+											}
+											class="cursor-pointer"
+										/>
+									</div>
 								</div>
 
 								<p class="text-[11px] text-[var(--lw-muted)] leading-snug">

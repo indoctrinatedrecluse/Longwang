@@ -22,8 +22,14 @@ import type {
 	ConflictResolutionStrategy,
 	ExtensionLogEntry,
 	ExtensionResolutionSummary,
+	LicenseTier,
 	LongwangExtensionRecord,
 } from "../../shared/extensionTypes";
+import type {
+	CppAssemblyResult,
+	DebugSessionState,
+	GitRepoSummary,
+} from "../../shared/ideTypes";
 import type {
 	CppBuildResult,
 	CppOutlineResult,
@@ -39,11 +45,13 @@ import type {
 import type { LongwangTheme } from "../../shared/themeTypes";
 import CppKilnPanel from "./CppKilnPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
+import GitPanel from "./GitPanel";
 import ThemesPanel from "./ThemesPanel";
 
 export type SidebarTab =
 	| "explorer"
 	| "cpp"
+	| "git"
 	| "search"
 	| "wren"
 	| "crdt"
@@ -70,6 +78,13 @@ export interface SidebarProps {
 	extensionResolution: ExtensionResolutionSummary;
 	preferredCompilerId: string;
 	cppStandard: "c++23" | "c++20" | "c++17";
+	cppExtensionEnabled: boolean;
+	gdbExtensionEnabled: boolean;
+	explorerExtensionEnabled: boolean;
+	gitExtensionEnabled: boolean;
+	debugState: DebugSessionState;
+	breakpoints: Array<{ filePath: string; line: number }>;
+	gitSummary: GitRepoSummary | null;
 	themes: LongwangTheme[];
 	activeThemeId: string;
 	themesDir: string;
@@ -105,9 +120,30 @@ export interface SidebarProps {
 	) => Promise<void>;
 	onSearchCppSymbol: (symbol: string) => Promise<CppSymbolLocation[]>;
 	onRunExecutableInPty: (exePath: string, args: string) => Promise<void>;
+	onStartDebug: () => Promise<void>;
+	onDebugAction: (
+		action: "continue" | "stepOver" | "stepInto" | "stepOut" | "stop",
+	) => Promise<void>;
+	onDebugEval: (expr: string) => Promise<string>;
+	onRemoveBreakpoint: (filePath: string, line: number) => void;
+	onExploreCpp: (
+		mode: "assembly" | "preprocessed",
+		optLevel: "-O0" | "-O1" | "-O2" | "-O3",
+	) => Promise<CppAssemblyResult>;
+	onRefreshGit: () => Promise<void>;
+	onStageGit: (relPath: string) => Promise<void>;
+	onUnstageGit: (relPath: string) => Promise<void>;
+	onCommitGit: (message: string) => Promise<void>;
+	onDiffGitFile: (absPath: string) => void;
+	onOpenExtensionManager: () => void;
 	onToggleExtension: (id: string, enabled: boolean) => Promise<void>;
 	onSetExtensionStrategy: (strategy: ConflictResolutionStrategy) => Promise<void>;
 	onPinExtensionConflict: (conflictKey: string, winnerId: string | null) => Promise<void>;
+	onSetExtensionLicense: (
+		id: string,
+		entitled: boolean,
+		tier?: LicenseTier,
+	) => Promise<void>;
 	onRunExtension: (id: string) => Promise<{ ok: boolean; output: string }>;
 	onCreateSampleExtension: (name: string) => Promise<void>;
 	onRescanExtensions: () => Promise<void>;
@@ -279,6 +315,7 @@ export default function Sidebar(props: SidebarProps) {
 	const navItems: Array<{ id: SidebarTab; label: string; icon: any }> = [
 		{ id: "explorer", label: "Palace Explorer (檔案)", icon: FolderOpen },
 		{ id: "cpp", label: "Dragon Kiln C/C++23 IDE (龍窯)", icon: Flame },
+		{ id: "git", label: "East Sea Git SCM (版控)", icon: GitBranch },
 		{ id: "search", label: "C++23 Sea Search (尋龍)", icon: Search },
 		{ id: "wren", label: "Wren Oracles (神文)", icon: Sparkles },
 		{ id: "crdt", label: "Night-Pearl CRDT & Piece Table (明珠)", icon: History },
@@ -381,6 +418,9 @@ export default function Sidebar(props: SidebarProps) {
 					<CppKilnPanel
 						activeFile={props.activeFile}
 						activeIsCpp={props.activeIsCpp}
+						cppExtensionEnabled={props.cppExtensionEnabled}
+						gdbExtensionEnabled={props.gdbExtensionEnabled}
+						explorerExtensionEnabled={props.explorerExtensionEnabled}
 						cppInfo={props.cppInfo}
 						cppOutline={props.cppOutline}
 						cppBuildResult={props.cppBuildResult}
@@ -389,6 +429,14 @@ export default function Sidebar(props: SidebarProps) {
 						onSelectCompiler={props.onSelectCompiler}
 						cppStandard={props.cppStandard}
 						onSelectCppStandard={props.onSelectCppStandard}
+						debugState={props.debugState}
+						breakpoints={props.breakpoints}
+						onStartDebug={props.onStartDebug}
+						onDebugAction={props.onDebugAction}
+						onDebugEval={props.onDebugEval}
+						onRemoveBreakpoint={props.onRemoveBreakpoint}
+						onExploreCpp={props.onExploreCpp}
+						onOpenExtensionManager={props.onOpenExtensionManager}
 						onOpenFile={props.onOpenFile}
 						onCppBuild={props.onCppBuild}
 						onCppClean={props.onCppClean}
@@ -402,6 +450,38 @@ export default function Sidebar(props: SidebarProps) {
 						onSearchCppSymbol={props.onSearchCppSymbol}
 						onRunExecutableInPty={props.onRunExecutableInPty}
 					/>
+				</Show>
+
+				<Show when={props.activeTab === "git"}>
+					<Show
+						when={props.gitExtensionEnabled}
+						fallback={
+							<div class="p-3 space-y-2 text-xs text-[var(--lw-muted)]">
+								<div class="font-semibold text-[var(--lw-amber)]">
+									East Sea Git UI Extension Disabled
+								</div>
+								<p>Enable <code>longwang.ui-git-workbench</code> in the Extension Manager.</p>
+								<button
+									type="button"
+									onClick={props.onOpenExtensionManager}
+									class="px-2.5 py-1 rounded border border-[var(--lw-jade)] text-[var(--lw-jade)]"
+								>
+									Open Extension Manager
+								</button>
+							</div>
+						}
+					>
+						<GitPanel
+							workspaceRoot={props.workspaceRoot}
+							summary={props.gitSummary}
+							onRefresh={props.onRefreshGit}
+							onStage={props.onStageGit}
+							onUnstage={props.onUnstageGit}
+							onCommit={props.onCommitGit}
+							onOpenFile={(p) => props.onOpenFile(p)}
+							onDiffFile={props.onDiffGitFile}
+						/>
+					</Show>
 				</Show>
 
 				<Show when={props.activeTab === "search"}>
@@ -693,6 +773,7 @@ export default function Sidebar(props: SidebarProps) {
 						onToggle={props.onToggleExtension}
 						onSetStrategy={props.onSetExtensionStrategy}
 						onPinConflictWinner={props.onPinExtensionConflict}
+						onSetLicense={props.onSetExtensionLicense}
 						onRun={props.onRunExtension}
 						onCreateSample={props.onCreateSampleExtension}
 						onRescan={props.onRescanExtensions}
