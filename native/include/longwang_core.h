@@ -71,6 +71,12 @@ LW_API int lw_pty_resize(void* handle, uint16_t cols, uint16_t rows);
 LW_API int lw_pty_is_alive(void* handle);
 LW_API void lw_pty_destroy(void* handle);
 
+// ---------------------------------------------------------------------------
+// Credential Encryption Vault (Win32 DPAPI + Base64)
+// ---------------------------------------------------------------------------
+LW_API const char* lw_dpapi_protect(const char* plaintext_utf8, size_t len);
+LW_API const char* lw_dpapi_unprotect(const char* base64_cipher_utf8);
+
 #ifdef __cplusplus
 }
 #endif

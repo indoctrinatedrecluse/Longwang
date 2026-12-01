@@ -3,6 +3,11 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LicenseTier } from "../shared/extensionTypes";
+import type {
+	AiChatMessage,
+	AiProviderId,
+	AiThreadSummary,
+} from "../shared/aiTypes";
 import type { CrdtSnapshotRecord, WrenPreset } from "../shared/rpcSchema";
 
 const DEFAULT_WREN_PRESETS: WrenPreset[] = [
@@ -132,6 +137,41 @@ export class SqliteStore {
 				active_file TEXT,
 				updated_at TEXT NOT NULL
 			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS ai_credentials (
+				provider_id TEXT PRIMARY KEY,
+				encrypted_key TEXT NOT NULL,
+				custom_base_url TEXT NOT NULL,
+				default_model TEXT NOT NULL,
+				discovered_models TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS ai_threads (
+				id TEXT PRIMARY KEY,
+				title TEXT NOT NULL,
+				workspace_root TEXT NOT NULL,
+				provider_id TEXT NOT NULL,
+				model TEXT NOT NULL,
+				mode TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS ai_messages (
+				id TEXT PRIMARY KEY,
+				thread_id TEXT NOT NULL,
+				role TEXT NOT NULL,
+				content TEXT NOT NULL,
+				reasoning TEXT,
+				meta_json TEXT,
+				created_at TEXT NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE INDEX IF NOT EXISTS idx_ai_msg_thread ON ai_messages(thread_id, created_at ASC);
 		`);
 
 		const countRow = this.db
@@ -350,6 +390,201 @@ export class SqliteStore {
 				"INSERT INTO extension_licenses (id, entitled, tier, license_key, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET entitled = excluded.entitled, tier = excluded.tier, license_key = COALESCE(excluded.license_key, extension_licenses.license_key), updated_at = excluded.updated_at",
 			)
 			.run(id, entitled ? 1 : 0, tier, licenseKey ?? null, new Date().toISOString());
+	}
+
+	saveAiCredential(
+		providerId: string,
+		encryptedKey: string,
+		customBaseUrl: string,
+		defaultModel: string,
+		discoveredModels: string[],
+	): void {
+		this.db
+			.prepare(
+				`INSERT INTO ai_credentials (provider_id, encrypted_key, custom_base_url, default_model, discovered_models, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(provider_id) DO UPDATE SET
+				   encrypted_key = excluded.encrypted_key,
+				   custom_base_url = excluded.custom_base_url,
+				   default_model = excluded.default_model,
+				   discovered_models = excluded.discovered_models,
+				   updated_at = excluded.updated_at`,
+			)
+			.run(
+				providerId,
+				encryptedKey,
+				customBaseUrl,
+				defaultModel,
+				JSON.stringify(discoveredModels),
+				new Date().toISOString(),
+			);
+	}
+
+	getAiCredential(providerId: string): {
+		encryptedKey: string;
+		customBaseUrl: string;
+		defaultModel: string;
+		discoveredModels: string[];
+	} | null {
+		const row = this.db
+			.query(
+				"SELECT encrypted_key, custom_base_url, default_model, discovered_models FROM ai_credentials WHERE provider_id = ?",
+			)
+			.get(providerId) as {
+			encrypted_key: string;
+			custom_base_url: string;
+			default_model: string;
+			discovered_models: string;
+		} | null;
+		if (!row) return null;
+		let models: string[] = [];
+		try {
+			const p = JSON.parse(row.discovered_models);
+			if (Array.isArray(p)) models = p.filter((x) => typeof x === "string");
+		} catch {}
+		return {
+			encryptedKey: row.encrypted_key,
+			customBaseUrl: row.custom_base_url,
+			defaultModel: row.default_model,
+			discoveredModels: models,
+		};
+	}
+
+	listAiCredentials(): Array<{
+		providerId: AiProviderId;
+		encryptedKey: string;
+		customBaseUrl: string;
+		defaultModel: string;
+		discoveredModels: string[];
+	}> {
+		const rows = this.db
+			.query(
+				"SELECT provider_id, encrypted_key, custom_base_url, default_model, discovered_models FROM ai_credentials",
+			)
+			.all() as Array<{
+			provider_id: AiProviderId;
+			encrypted_key: string;
+			custom_base_url: string;
+			default_model: string;
+			discovered_models: string;
+		}>;
+		return rows.map((r) => {
+			let models: string[] = [];
+			try {
+				const p = JSON.parse(r.discovered_models);
+				if (Array.isArray(p)) models = p.filter((x) => typeof x === "string");
+			} catch {}
+			return {
+				providerId: r.provider_id,
+				encryptedKey: r.encrypted_key,
+				customBaseUrl: r.custom_base_url,
+				defaultModel: r.default_model,
+				discoveredModels: models,
+			};
+		});
+	}
+
+	saveAiThread(thread: AiThreadSummary): void {
+		this.db
+			.prepare(
+				`INSERT INTO ai_threads (id, title, workspace_root, provider_id, model, mode, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   title = excluded.title,
+				   workspace_root = excluded.workspace_root,
+				   provider_id = excluded.provider_id,
+				   model = excluded.model,
+				   mode = excluded.mode,
+				   updated_at = excluded.updated_at`,
+			)
+			.run(
+				thread.id,
+				thread.title,
+				thread.workspaceRoot,
+				thread.providerId,
+				thread.model,
+				thread.mode,
+				thread.updatedAt,
+			);
+	}
+
+	listAiThreads(workspaceRoot?: string, limit = 30): AiThreadSummary[] {
+		const sql = workspaceRoot
+			? "SELECT id, title, workspace_root as workspaceRoot, provider_id as providerId, model, mode, updated_at as updatedAt FROM ai_threads WHERE workspace_root = ? ORDER BY updated_at DESC LIMIT ?"
+			: "SELECT id, title, workspace_root as workspaceRoot, provider_id as providerId, model, mode, updated_at as updatedAt FROM ai_threads ORDER BY updated_at DESC LIMIT ?";
+		return (
+			workspaceRoot
+				? this.db.query(sql).all(workspaceRoot, limit)
+				: this.db.query(sql).all(limit)
+		) as AiThreadSummary[];
+	}
+
+	deleteAiThread(threadId: string): void {
+		this.db.prepare("DELETE FROM ai_messages WHERE thread_id = ?").run(threadId);
+		this.db.prepare("DELETE FROM ai_threads WHERE id = ?").run(threadId);
+	}
+
+	appendAiMessage(threadId: string, msg: AiChatMessage): void {
+		const meta = JSON.stringify({
+			toolCalls: msg.toolCalls ?? [],
+			writes: msg.writes ?? [],
+			commands: msg.commands ?? [],
+			providerId: msg.providerId,
+			model: msg.model,
+		});
+		this.db
+			.prepare(
+				`INSERT INTO ai_messages (id, thread_id, role, content, reasoning, meta_json, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   content = excluded.content,
+				   reasoning = excluded.reasoning,
+				   meta_json = excluded.meta_json`,
+			)
+			.run(
+				msg.id,
+				threadId,
+				msg.role,
+				msg.content,
+				msg.reasoning ?? "",
+				meta,
+				msg.createdAt,
+			);
+	}
+
+	getAiMessages(threadId: string): AiChatMessage[] {
+		const rows = this.db
+			.query(
+				"SELECT id, role, content, reasoning, meta_json, created_at FROM ai_messages WHERE thread_id = ? ORDER BY rowid ASC",
+			)
+			.all(threadId) as Array<{
+			id: string;
+			role: "user" | "assistant";
+			content: string;
+			reasoning: string | null;
+			meta_json: string | null;
+			created_at: string;
+		}>;
+		return rows.map((r) => {
+			let meta: any = {};
+			if (r.meta_json) {
+				try {
+					meta = JSON.parse(r.meta_json);
+				} catch {}
+			}
+			return {
+				id: r.id,
+				role: r.role,
+				content: r.content,
+				reasoning: r.reasoning || undefined,
+				toolCalls: meta.toolCalls,
+				writes: meta.writes,
+				commands: meta.commands,
+				providerId: meta.providerId,
+				model: meta.model,
+				createdAt: r.created_at,
+			};
+		});
 	}
 
 	close(): void {

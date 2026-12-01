@@ -2,11 +2,19 @@
 
 All notable changes to **Longwang (龍王)** are documented in this file.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-01
 
 ### Added
+- **Longwang Oracle · BYOK Agentic AI Chat & Encrypted Key Vault (`longwang.ui-ai-oracle`)**:
+  - Multi-provider agentic AI chat via Vercel AI SDK supporting **OpenAI**, **OpenRouter**, **DeepSeek**, **Google AI Studio (Gemini)**, **Anthropic**, **Groq**, **Mistral**, **xAI**, **Together AI**, **Ollama**, and **Custom OpenAI-Compatible** providers.
+  - **Universal AI Credentials Vault (`AiCredentialsModal`)** encrypting API keys at rest via native C++23 **Win32 DPAPI** (`CryptProtectData` / `CryptUnprotectData` in `longwang_core.dll`), featuring **Show/Reveal Keys**, default + custom URL endpoint overrides per provider, live **Test Connection** latency diagnostics, and dynamic **Available Model Fetching** feeding directly into the chat model dropdown.
+  - Real workspace agentic tool suite (`list_files`, `search_workspace`, `read_file`, `cpp_outline`, `write_file`, `run_command`), three execution modes (**Write Auto · Cmd Ask** default, **YOLO / Turbo**, and **Ask Everything**), inline interactive approval cards, minimizable **Reasoning** blocks, and a by-default minimized **Write & Command Summary** accordion at the end of every run.
+  - Upgraded `MarkdownView` (`marked` + `DOMPurify`) with unclosed-fence streaming resilience, plain-text fallback, and per-code-block Copy / Insert actions.
+- **Dedicated Antigravity ACP Extension (`longwang.ui-antigravity-acp`)**:
+  - Native Agent Client Protocol (`@agentclientprotocol/sdk` over `agy acp --stdio`) panel for personal paid Google AI & Business Antigravity subscriptions.
+  - Automatic `agy` discovery (`PATH` + fallback directories), persistent manual executable picker (`Select agy.exe...`), step-by-step installation guide when absent, `Sign In with Google (agy acp --login)`, YOLO (`--dangerously-skip-permissions`) / Interactive approval modes, minimizable reasoning, and by-default minimized write/command summaries.
 - **Modular Language Extensions & License Gating**:
-  - Encapsulated **C/C++23** (`longwang.cpp-dragon-kiln`, Pro tier) plus **Rust**, **Go**, **Java**, **C#/.NET**, **Python**, **TypeScript/JavaScript**, **Elixir**, **Lua**, and **Web/Config** (`HTML/CSS/JSON/SQL/YAML/Markdown/CMake/Shell/PowerShell/TOML`) as distinct, conflict-resolved, license-gateable extensions using official CodeMirror/Lezer parsers (`@codemirror/lang-cpp`, `@codemirror/lang-rust`, `@codemirror/lang-go`, `@codemirror/lang-java`, `@replit/codemirror-lang-csharp`, `@codemirror/lang-python`, `@codemirror/lang-javascript`, `codemirror-lang-elixir`, `@codemirror/legacy-modes`).
+  - Encapsulated **C/C++23** (`longwang.cpp-dragon-kiln`, Pro tier) plus **Rust**, **Go**, **Java**, **C#/.NET**, **Python**, **TypeScript/JavaScript**, **Elixir**, **Lua**, and **Web/Config** as distinct, conflict-resolved, license-gateable extensions using official CodeMirror/Lezer parsers.
   - Locking or disabling any language extension immediately gates off its syntax highlighting, LSP activation, snippets, and runner execution.
   - Added Category Filters and License Tier/Entitlement activation controls in the Extension Manager, plus SQLite persistence (`extension_licenses`).
 - **Polyglot Compiler/Runner & LSP Discovery (`polyglotRunner.ts`, `toolchainResolver.ts`, `lspClient.ts`)**:
@@ -14,35 +22,23 @@ All notable changes to **Longwang (龍王)** are documented in this file.
   - Dynamic **Polyglot Runner** (`Ctrl+F5`) bottom tab executes the active file via its winning language extension.
 - **General & C++ IDE UI Extensions + Full Dragon Kiln IDE Mode**:
   - **Workbench Mode Switcher** in TitleBar (`Polyglot` <-> `C++23 IDE`) with floating **Dragon Kiln PRO HUD** and sticky active C++ symbol scope readout.
-  - **Jade Scroll Minimap** (`@replit/codemirror-minimap`) overlay extension (`Alt+M`).
-  - **Mirror Tide Diff Studio** (`@codemirror/merge`) side-by-side modal (`Alt+D`) comparing active buffers against Disk, Git `HEAD`, or Loro Pearl Snapshots.
-  - **East Sea Git SCM Workbench** (`Ctrl+Shift+G`) with live `git status`, staging/unstaging, commits, diff launch, commit log, and status bar branch badge (`gitClient.ts`).
-  - **GDB/MI Step Debugger** (`Shift+F5`, `cppDebugger.ts`, `debugGutter.ts`) with clickable CodeMirror breakpoint orbs, `Continue`/`Step Over`/`Step Into`/`Step Out`, call stack frames, locals, watch expression evaluator, and MI console.
-  - **Compiler Explorer** (`ASM / Inc` tab) compiling active C++23 buffers to Intel x64 Assembly (`-S -masm=intel` / MSVC `/FAs`) or Preprocessed source with `c++filt` symbol demangling and `#include` inspection.
+  - **Jade Scroll Minimap** (`@replit/codemirror-minimap`, `Alt+M`), **Mirror Tide Diff Studio** (`@codemirror/merge`, `Alt+D`), **East Sea Git SCM Workbench** (`Ctrl+Shift+G`), **GDB/MI Step Debugger** (`Shift+F5`), and **Compiler Explorer** (`ASM / Inc` tab).
 - **Full TUI Terminal Emulator (`@xterm/xterm` + `@xterm/addon-fit`)**:
-  - Replaced plain text terminal view with real VT100/Xterm rendering bound directly to Windows ConPTY with `ResizeObserver` fit and global hotkey pass-through when focused, enabling full interactive TUI navigation/saving/exiting in `ir pmon`, `ir nettop`, `ir edit`, `ir fm`, Vim, etc.
+  - Real VT100/Xterm rendering bound directly to Windows ConPTY with `ResizeObserver` fit and global hotkey pass-through when focused (`ir pmon`, `ir nettop`, `ir edit`, `ir fm`, Vim, etc.).
 - **Help -> About & Searchable Documentation Modals (`AboutModal.tsx`, `DocsModal.tsx`)**:
   - Added `Help` menu with product details, author links (**Abhishek Mitra / indoctrinatedrecluse**, Portfolio, GitHub, **Selene**, **IndoctrinatedEdit**), and dynamically searchable documentation covering features, shortcuts, and live telemetry.
 - **Workspace Remembrance & Deferred Startup Syntax Parsing**:
-  - Added `workspace_sessions` in SQLite remembering open tabs per workspace folder, plus automatic dirty-buffer saving and foreign-workspace file cleanup on workspace open, switch, or `File -> Close Workspace Folder`.
-  - Deferred initial CodeMirror syntax & diagnostic activation briefly on launch/open and removed false underline styling from `tags.invalid` so files never flash red underlines while parsing.
-
-## [0.2.0] - 2026-12-01
-
-### Added
+  - Added `workspace_sessions` in SQLite remembering open tabs per workspace folder with auto-save and foreign-file cleanup on workspace open, switch, or `File -> Close Workspace Folder`.
+  - Deferred initial CodeMirror syntax & diagnostic activation cleanly to eliminate startup false-positive red underlines.
 - **Auto Compiler & Terminal Resolution Engine (`toolchainResolver.ts`)**:
-  - Scans `PATH` plus common Windows fallback locations (`vswhere`, Visual Studio, LLVM, `C:\MinGW`, MSYS2, Cygwin, TDM-GCC) to resolve **MSVC (`vcvars64`)**, **Clang++ (`clang++`)**, **MinGW/GCC (`g++`)**, **CMake**, **Ninja**, **CTest**, **`clang-format`**, **`clangd`**, and **GDB/LLDB** with version telemetry.
-  - Auto-detects interactive ConPTY shell profiles (**PowerShell 7 `pwsh`**, **Windows PowerShell**, **Command Prompt `cmd.exe`**, **Git Bash**, **MSYS2 Bash**, **Cygwin Bash**, **WSL**) and exposes a live Shell Profile switcher in the terminal bar and Command Palette.
-  - Added C++ compiler selector (`MSVC` / `Clang++` / `MinGW g++`) and C++ standard selector (`C++23` / `C++20` / `C++17`) inside Dragon Kiln.
+  - Scans `PATH` plus common Windows fallback locations (`vswhere`, Visual Studio, LLVM, `C:\MinGW`, MSYS2, Cygwin, TDM-GCC) to resolve **MSVC**, **Clang++**, **MinGW/GCC**, **CMake**, **Ninja**, **CTest**, **`clang-format`**, **`clangd`**, and **GDB/LLDB**.
+  - Auto-detects interactive ConPTY shell profiles (**PowerShell 7 `pwsh`**, **Windows PowerShell**, **Command Prompt `cmd.exe`**, **Git Bash**, **MSYS2 Bash**, **Cygwin Bash**, **WSL**) with live switcher.
 - **Modular Extension Separation & Conflict Resolution Engine (`extensionResolver.ts`)**:
-  - Separated built-in extension packs cleanly (`cpp-dragon-kiln`, `cpp-snippets-pro`, `polyglot-snippets`, `wren-oracles`, `night-pearl-crdt`, `four-seas-conpty`) alongside `.lwext.json` and native `.dll` plugins (`dragon_metrics_ext.dll`).
-  - Deterministic conflict resolution across overlapping `capability`, `command`, `snippet`, and `keybinding` contributions with configurable priority strategies (`user-first`, `native-first`, `builtin-first`) and SQLite-persisted per-conflict user pin overrides in the Extension Manager & Modal.
-  - Conflict-resolved extension commands and snippets now populate the Unified Command Palette and CodeMirror 6 autocomplete dynamically.
+  - Deterministic conflict resolution across overlapping `capability`, `command`, `snippet`, and `keybinding` contributions with configurable priority strategies and SQLite-persisted per-conflict pins.
 - **Enhanced C++23 Language Intelligence & Snippets (`cppLanguageIntel.ts`)**:
-  - Local C++23 STL (`<expected>`, `std::print`, `std::jthread`, `std::mdspan`, `std::ranges`, `<flat_map>`), `#include <...>` / `"..."` header completion, and live workspace/buffer hover documentation fallback whenever `clangd` is absent.
-  - Added 10 C++23 IDE snippets (`cpp23-expected`, `cpp23-print`, `cpp23-jthread`, `cpp23-concept`, `cpp23-rule5`, `cpp23-raii`, `cpp23-namespace`, `cpp23-bench`, `cpp23-cmake`, etc.) and companion `.hpp` / `.cpp` creation (`Create Companion Header/Source`).
-- **Full Feature Wiring**:
-  - Wired inline **Save Wren Preset** directly to `bun:sqlite` inside the Wren Oracles sidebar.
+  - Local C++23 STL (`<expected>`, `std::print`, `std::jthread`, `std::mdspan`, `std::ranges`, `<flat_map>`), header completion, companion header/source creation, and 10 C++23 IDE snippets.
+- **Self-Contained Setup Installer & Auto-Updater Packaging Fix (`longwang_sfx.cpp`, `package-installer.ps1`)**:
+  - Fixed Electrobun Windows installer packaging where `Longwang-Setup.exe` (~2 MB stub) had been uploaded without its companion `Longwang-Setup.tar.zst` payload (~98 MB) by wrapping both inside a native Win32 C++23 self-extracting SFX executable (`Longwang-vX.Y.Z-win-x64-Setup.exe`, ~99 MB) alongside the portable zip, enabling seamless in-app Auto-Updater execution.
 
 ## [0.1.0] - 2026-12-01
 

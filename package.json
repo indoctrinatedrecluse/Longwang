@@ -1,6 +1,6 @@
 {
 	"name": "longwang",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"type": "module",
 	"description": "Longwang — C++23 Piece Table + Wren + ConPTY + Electrobun + SolidJS + CodeMirror 6 + Loro CRDT Code Editor",
 	"scripts": {
@@ -12,6 +12,11 @@
 		"build": "powershell -ExecutionPolicy Bypass -File scripts/hutch.ps1 run build"
 	},
 	"dependencies": {
+		"@agentclientprotocol/sdk": "^2.12.0",
+		"@ai-sdk/anthropic": "^4.0.112",
+		"@ai-sdk/google": "^4.0.129",
+		"@ai-sdk/openai": "^4.0.126",
+		"@ai-sdk/openai-compatible": "^3.0.97",
 		"@codemirror/autocomplete": "^6.20.4",
 		"@codemirror/commands": "^6.11.2",
 		"@codemirror/lang-cpp": "^6.0.3",
@@ -36,15 +41,21 @@
 		"@lezer/highlight": "^1.2.5",
 		"@replit/codemirror-lang-csharp": "^6.2.0",
 		"@replit/codemirror-minimap": "^0.5.2",
+		"@types/dompurify": "^3.0.5",
 		"@xterm/addon-fit": "^0.11.0",
 		"@xterm/xterm": "^6.0.0",
+		"ai": "^7.0.186",
 		"codemirror-lang-elixir": "^4.0.1",
+		"dompurify": "^3.5.0",
 		"loro-crdt": "^1.19.1",
-		"lucide-solid": "^1.85.0"
+		"lucide-solid": "^1.85.0",
+		"marked": "^18.4.0",
+		"zod": "^4.6.7"
 	},
 	"devDependencies": {
 		"@tailwindcss/vite": "^4.3.5",
 		"@types/bun": "^1.4.5",
+		"@types/json-schema": "^7.0.15",
 		"concurrently": "^9.2.5",
 		"solid-js": "^1.9.20",
 		"tailwindcss": "^4.3.5",

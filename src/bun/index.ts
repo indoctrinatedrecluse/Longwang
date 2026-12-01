@@ -61,6 +61,24 @@ import {
 import { SqliteStore } from "./sqliteStore";
 import { ThemeManager } from "./themeManager";
 import { resolveToolchains } from "./toolchainResolver";
+import {
+	AI_PROVIDER_CATALOG,
+	listCredentialViews,
+	saveCredentialConfig,
+	testAndFetchModels,
+} from "./aiProviderRegistry";
+import {
+	abortAiThreadRun,
+	resolvePendingApproval,
+	runAiChatTurn,
+} from "./aiChatEngine";
+import {
+	abortAcpTurn,
+	getAgyBinaryStatus,
+	launchAgyLogin,
+	resolveAcpPendingApproval,
+	runAntigravityAcpTurn,
+} from "./antigravityAcp";
 
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
@@ -835,6 +853,166 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 					}
 				}
 				return { markdown: null };
+			},
+
+			aiGetCatalogAndVault: () => {
+				return {
+					catalog: AI_PROVIDER_CATALOG,
+					credentials: listCredentialViews(store),
+				};
+			},
+
+			aiSaveCredential: ({
+				providerId,
+				apiKey,
+				customBaseUrl,
+				defaultModel,
+				discoveredModels,
+			}) => {
+				saveCredentialConfig(store, {
+					providerId,
+					apiKey,
+					customBaseUrl,
+					defaultModel,
+					discoveredModels,
+				});
+				return {
+					credentials: listCredentialViews(store),
+				};
+			},
+
+			aiTestConnection: ({ providerId, apiKeyOverride, customUrlOverride }) => {
+				return testAndFetchModels(
+					store,
+					providerId,
+					apiKeyOverride,
+					customUrlOverride,
+				);
+			},
+
+			aiListThreads: ({ workspaceRoot: ws }) => {
+				return {
+					threads: store.listAiThreads(ws || workspaceRoot || undefined),
+				};
+			},
+
+			aiGetMessages: ({ threadId }) => {
+				return {
+					messages: store.getAiMessages(threadId),
+				};
+			},
+
+			aiDeleteThread: ({ threadId }) => {
+				store.deleteAiThread(threadId);
+				return { ok: true };
+			},
+
+			aiSendMessage: async ({
+				threadId,
+				providerId,
+				modelId,
+				mode,
+				workspaceRoot: ws,
+				prompt,
+				activeFilePath,
+			}) => {
+				const message = await runAiChatTurn({
+					store,
+					threadId,
+					providerId,
+					modelId,
+					mode,
+					workspaceRoot: ws || workspaceRoot || process.cwd(),
+					userPrompt: prompt,
+					activeFilePath,
+					emit: (event) => {
+						try {
+							rpc.send.aiStream(event);
+						} catch {}
+					},
+					onFileWritten: (absPath, content) => {
+						const pt = pieceTables.get(absPath);
+						if (pt) {
+							pt.destroy();
+							pieceTables.set(absPath, NativePieceTable.fromText(content));
+						}
+						try {
+							rpc.send.externalFileUpdated({ filePath: absPath, content });
+						} catch {}
+					},
+				});
+				return { message };
+			},
+
+			aiAbortRun: ({ threadId }) => {
+				return { ok: abortAiThreadRun(threadId) };
+			},
+
+			aiResolveApproval: ({ source, approvalId, approved }) => {
+				const ok =
+					source === "acp"
+						? resolveAcpPendingApproval(approvalId, approved)
+						: resolvePendingApproval(approvalId, approved);
+				return { ok };
+			},
+
+			acpGetStatus: ({ manualPath }) => {
+				return getAgyBinaryStatus(store, manualPath);
+			},
+
+			acpPickExecutable: async () => {
+				const selected = await Utils.openFileDialog({
+					startingFolder: process.env.LOCALAPPDATA ?? workspaceRoot ?? process.cwd(),
+					allowedFileTypes: "exe,cmd,bat,*",
+					canChooseFiles: true,
+					canChooseDirectory: false,
+					allowsMultipleSelection: false,
+				});
+				if (!selected.length) {
+					return getAgyBinaryStatus(store);
+				}
+				return getAgyBinaryStatus(store, selected[0]);
+			},
+
+			acpLaunchLogin: () => {
+				return launchAgyLogin(store);
+			},
+
+			acpSendPrompt: async ({
+				threadId,
+				mode,
+				workspaceRoot: ws,
+				prompt,
+				activeFilePath,
+			}) => {
+				const message = await runAntigravityAcpTurn({
+					store,
+					threadId,
+					mode,
+					workspaceRoot: ws || workspaceRoot || process.cwd(),
+					userPrompt: prompt,
+					activeFilePath,
+					emit: (event) => {
+						try {
+							rpc.send.aiStream(event);
+						} catch {}
+					},
+					onFileWritten: (absPath, content) => {
+						const pt = pieceTables.get(absPath);
+						if (pt) {
+							pt.destroy();
+							pieceTables.set(absPath, NativePieceTable.fromText(content));
+						}
+						try {
+							rpc.send.externalFileUpdated({ filePath: absPath, content });
+						} catch {}
+					},
+				});
+				return { message };
+			},
+
+			acpAbortRun: async ({ threadId }) => {
+				return { ok: await abortAcpTurn(threadId) };
 			},
 		},
 	},

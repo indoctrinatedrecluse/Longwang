@@ -958,4 +958,85 @@ export const BUILTIN_EXTENSIONS: BuiltinExtensionTemplate[] = [
 		provides: ["terminal:conpty"],
 		capabilities: ["conpty", "ansi-strip", "shell-profiles"],
 	},
+	{
+		id: "longwang.ui-ai-oracle",
+		name: "Longwang Oracle · BYOK Agentic AI Chat UI",
+		hanzi: "龍宮天機",
+		version: "0.2.0",
+		author: "Longwang AI",
+		description:
+			"Industry-grade BYOK agentic coding assistant supporting OpenAI, OpenRouter, DeepSeek, Google AI Studio, Anthropic, Groq, Mistral, xAI, Together AI, Ollama, and custom OpenAI-compatible endpoints with Win32 DPAPI key encryption, live model discovery, minimizable reasoning, and interactive write/command approvals.",
+		kind: "builtin",
+		category: "ui-editor",
+		priority: 100,
+		sourcePath: "builtin://ui-ai-oracle",
+		activationEvents: ["onView:ai"],
+		provides: ["ui-slot:sidebar-ai"],
+		capabilities: [
+			"ui:general",
+			"ai:byok",
+			"ai:dpapi-vault",
+			"ai:tools",
+		],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-ai",
+					title: "Oracle AI Chat",
+					location: "sidebar",
+					mode: "both",
+					description: "BYOK Agentic AI coding chat with DPAPI encrypted key vault",
+				},
+			],
+			commands: [
+				{
+					id: "ai-open-chat",
+					title: "AI Oracle: Open BYOK Agentic Chat",
+					shortcut: "Ctrl+Shift+I",
+				},
+				{
+					id: "ai-open-vault",
+					title: "AI Vault: Configure Encrypted BYOK Credentials",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-antigravity-acp",
+		name: "Antigravity ACP Extension UI",
+		hanzi: "馭風天行",
+		version: "0.2.0",
+		author: "Longwang AI",
+		description:
+			"Dedicated Agent Client Protocol (ACP) extension connecting directly to Google Antigravity (`agy acp --stdio`) for paid Google AI personal and business subscriptions, with automatic binary lookup, manual executable picker, Google sign-in, and YOLO/Ask permission modes.",
+		kind: "builtin",
+		category: "ui-editor",
+		priority: 100,
+		sourcePath: "builtin://ui-antigravity-acp",
+		activationEvents: ["onView:antigravity"],
+		provides: ["ui-slot:sidebar-antigravity"],
+		capabilities: [
+			"ui:general",
+			"ai:antigravity-acp",
+			"ai:google-oauth",
+		],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-antigravity",
+					title: "Antigravity ACP",
+					location: "sidebar",
+					mode: "both",
+					description: "Native Antigravity ACP coding agent panel",
+				},
+			],
+			commands: [
+				{
+					id: "acp-open-panel",
+					title: "Antigravity: Open ACP Agent Panel",
+					shortcut: "Ctrl+Shift+A",
+				},
+			],
+		},
+	},
 ];

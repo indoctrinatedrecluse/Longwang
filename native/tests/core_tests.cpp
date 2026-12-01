@@ -50,6 +50,14 @@ int main() {
     assert(outline.find("\"name\":\"DragonEngine\"") != std::string::npos);
     assert(outline.find("\"name\":\"ignite\"") != std::string::npos);
 
+    // 4. DPAPI credential vault encrypt / decrypt roundtrip
+    const char* secret = "sk-longwang-dragon-secret-123";
+    std::string cipher = take_str(lw_dpapi_protect(secret, std::strlen(secret)));
+    assert(!cipher.empty());
+    assert(cipher != secret);
+    std::string decrypted = take_str(lw_dpapi_unprotect(cipher.c_str()));
+    assert(decrypted == secret);
+
     std::cout << "All longwang_core C++23 tests passed!\n";
     return 0;
 }

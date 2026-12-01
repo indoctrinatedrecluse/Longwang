@@ -94,6 +94,9 @@ const lib = dlopen(dllPath, {
 	},
 	lw_pty_is_alive: { args: [FFIType.ptr], returns: FFIType.i32 },
 	lw_pty_destroy: { args: [FFIType.ptr], returns: FFIType.void },
+
+	lw_dpapi_protect: { args: [FFIType.ptr, FFIType.u64], returns: FFIType.ptr },
+	lw_dpapi_unprotect: { args: [FFIType.ptr], returns: FFIType.ptr },
 });
 
 function readOwnedString(p: Pointer | number | bigint | null): string {
@@ -271,4 +274,16 @@ export class NativeConPty {
 			this.handle = null;
 		}
 	}
+}
+
+export function dpapiProtect(plaintext: string): string {
+	if (!plaintext) return "";
+	const c = toCString(plaintext);
+	return readOwnedString(lib.symbols.lw_dpapi_protect(c.ptr, c.byteLen));
+}
+
+export function dpapiUnprotect(cipher: string): string {
+	if (!cipher) return "";
+	const c = toCString(cipher);
+	return readOwnedString(lib.symbols.lw_dpapi_unprotect(c.ptr));
 }

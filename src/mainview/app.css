@@ -436,3 +436,181 @@ dialog[open] {
   color: #140802;
   box-shadow: 0 0 18px color-mix(in srgb, var(--lw-amber) 42%, transparent);
 }
+
+/* AI Oracle & Antigravity ACP UI */
+@keyframes lwComposerGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--lw-jade) 42%, var(--lw-border)),
+      0 6px 20px color-mix(in srgb, var(--lw-jade) 10%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--lw-amber) 60%, var(--lw-jade)),
+      0 6px 24px color-mix(in srgb, var(--lw-amber) 14%, transparent);
+  }
+}
+
+.lw-ai-composer {
+  border: 1px solid color-mix(in srgb, var(--lw-jade) 32%, var(--lw-border));
+  background: color-mix(in srgb, var(--lw-bg-void) 92%, var(--lw-bg-panel));
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.lw-ai-composer:focus-within {
+  border-color: color-mix(in srgb, var(--lw-amber) 65%, var(--lw-jade));
+  animation: lwComposerGlow 2.6s ease-in-out infinite;
+}
+
+.lw-ai-bubble-user {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--lw-jade) 16%, var(--lw-bg-elevated)),
+    color-mix(in srgb, var(--lw-amber) 10%, var(--lw-bg-elevated))
+  );
+  border: 1px solid color-mix(in srgb, var(--lw-jade) 36%, var(--lw-border));
+}
+
+.lw-ai-bubble-assistant {
+  background: color-mix(in srgb, var(--lw-bg-void) 76%, var(--lw-bg-panel));
+  border: 1px solid color-mix(in srgb, var(--lw-border) 82%, var(--lw-jade));
+}
+
+.lw-ai-reasoning-card {
+  background: color-mix(in srgb, var(--lw-jade) 6%, var(--lw-bg-void));
+  border: 1px solid color-mix(in srgb, var(--lw-jade) 25%, var(--lw-border));
+}
+
+.lw-ai-summary-card {
+  background: color-mix(in srgb, var(--lw-amber) 7%, var(--lw-bg-void));
+  border: 1px solid color-mix(in srgb, var(--lw-amber) 28%, var(--lw-border));
+}
+
+.lw-ai-approval-card {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--lw-amber) 16%, var(--lw-bg-void)),
+    color-mix(in srgb, var(--lw-cinnabar, #f43f5e) 12%, var(--lw-bg-void))
+  );
+  border: 1px solid color-mix(in srgb, var(--lw-amber) 55%, var(--lw-border));
+}
+
+.lw-md-prose {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--lw-text);
+  word-break: break-word;
+}
+
+.lw-md-prose p {
+  margin: 0.35rem 0;
+}
+
+.lw-md-prose h1,
+.lw-md-prose h2,
+.lw-md-prose h3,
+.lw-md-prose h4 {
+  font-weight: 700;
+  color: var(--lw-amber);
+  margin: 0.65rem 0 0.3rem;
+}
+
+.lw-md-prose ul,
+.lw-md-prose ol {
+  margin: 0.35rem 0;
+  padding-left: 1.25rem;
+}
+
+.lw-md-prose li {
+  margin: 0.15rem 0;
+}
+
+.lw-md-prose blockquote {
+  margin: 0.45rem 0;
+  padding: 0.35rem 0.65rem;
+  border-left: 2px solid var(--lw-amber);
+  background: color-mix(in srgb, var(--lw-bg-elevated) 60%, transparent);
+  border-radius: 0 var(--lw-radius) var(--lw-radius) 0;
+}
+
+.lw-md-prose a {
+  color: var(--lw-jade);
+  text-decoration: underline;
+}
+
+.lw-md-prose code:not(pre code) {
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+  background: var(--lw-bg-elevated);
+  color: var(--lw-jade);
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+}
+
+.lw-md-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+  font-size: 11px;
+}
+
+.lw-md-prose th,
+.lw-md-prose td {
+  border: 1px solid var(--lw-border);
+  padding: 0.3rem 0.45rem;
+  text-align: left;
+}
+
+.lw-md-prose th {
+  background: var(--lw-bg-elevated);
+  color: var(--lw-amber);
+}
+
+.lw-md-code-wrap {
+  margin: 0.5rem 0;
+  border: 1px solid color-mix(in srgb, var(--lw-jade) 26%, var(--lw-border));
+  border-radius: var(--lw-radius);
+  overflow: hidden;
+  background: var(--lw-bg-void);
+}
+
+.lw-md-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.25rem 0.5rem;
+  background: color-mix(in srgb, var(--lw-bg-elevated) 90%, transparent);
+  border-bottom: 1px solid var(--lw-border);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--lw-text-muted);
+}
+
+.lw-md-code-actions {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.lw-md-code-btn {
+  padding: 0.12rem 0.42rem;
+  border-radius: 4px;
+  border: 1px solid var(--lw-border);
+  background: var(--lw-bg-panel);
+  color: var(--lw-text);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.lw-md-code-btn:hover {
+  border-color: var(--lw-jade);
+  color: var(--lw-jade);
+}
+
+.lw-md-code-wrap pre {
+  margin: 0;
+  padding: 0.55rem 0.65rem;
+  overflow-x: auto;
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--lw-text);
+}

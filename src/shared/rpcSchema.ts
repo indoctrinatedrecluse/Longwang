@@ -7,6 +7,17 @@ import type {
 	LongwangExtensionRecord,
 } from "./extensionTypes";
 import type {
+	AgentPermissionMode,
+	AgyBinaryStatus,
+	AiChatMessage,
+	AiCredentialView,
+	AiProviderId,
+	AiProviderMeta,
+	AiStreamEvent,
+	AiTestConnectionResult,
+	AiThreadSummary,
+} from "./aiTypes";
+import type {
 	CppAssemblyResult,
 	DebugSessionState,
 	GitRepoSummary,
@@ -569,6 +580,93 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				params: { version: string };
 				response: { markdown: string | null };
 			};
+			aiGetCatalogAndVault: {
+				params: undefined;
+				response: {
+					catalog: AiProviderMeta[];
+					credentials: AiCredentialView[];
+				};
+			};
+			aiSaveCredential: {
+				params: {
+					providerId: AiProviderId;
+					apiKey: string;
+					customBaseUrl: string;
+					defaultModel: string;
+					discoveredModels?: string[];
+				};
+				response: { credentials: AiCredentialView[] };
+			};
+			aiTestConnection: {
+				params: {
+					providerId: AiProviderId;
+					apiKeyOverride?: string;
+					customUrlOverride?: string;
+				};
+				response: AiTestConnectionResult;
+			};
+			aiListThreads: {
+				params: { workspaceRoot?: string };
+				response: { threads: AiThreadSummary[] };
+			};
+			aiGetMessages: {
+				params: { threadId: string };
+				response: { messages: AiChatMessage[] };
+			};
+			aiDeleteThread: {
+				params: { threadId: string };
+				response: { ok: boolean };
+			};
+			aiSendMessage: {
+				params: {
+					threadId: string;
+					providerId: AiProviderId;
+					modelId: string;
+					mode: AgentPermissionMode;
+					workspaceRoot: string;
+					prompt: string;
+					activeFilePath?: string | null;
+				};
+				response: { message: AiChatMessage };
+			};
+			aiAbortRun: {
+				params: { threadId: string };
+				response: { ok: boolean };
+			};
+			aiResolveApproval: {
+				params: {
+					source: "ai" | "acp";
+					approvalId: string;
+					approved: boolean;
+				};
+				response: { ok: boolean };
+			};
+			acpGetStatus: {
+				params: { manualPath?: string };
+				response: AgyBinaryStatus;
+			};
+			acpPickExecutable: {
+				params: undefined;
+				response: AgyBinaryStatus;
+			};
+			acpLaunchLogin: {
+				params: undefined;
+				response: { ok: boolean; message: string };
+			};
+			acpSendPrompt: {
+				params: {
+					threadId: string;
+					mode: AgentPermissionMode;
+					workspaceRoot: string;
+					prompt: string;
+					activeFilePath?: string | null;
+				};
+				response: { message: AiChatMessage };
+			};
+			acpAbortRun: {
+				params: { threadId: string };
+				response: { ok: boolean };
+			};
 		};
 		messages: Record<never, unknown>;
 	};
@@ -580,6 +678,8 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 			lspDiagnostics: { filePath: string; diagnostics: LspDiagnostic[] };
 			updateAvailable: UpdateCheckResult;
 			dbgState: DebugSessionState;
+			aiStream: AiStreamEvent;
+			externalFileUpdated: { filePath: string; content: string };
 		};
 	};
 }

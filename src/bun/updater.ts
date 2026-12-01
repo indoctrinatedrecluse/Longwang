@@ -40,6 +40,12 @@ function selectWindowsAsset(assets: any[]): UpdateAssetInfo | null {
 			(a) =>
 				typeof a?.name === "string" &&
 				/win|windows|x64/i.test(a.name) &&
+				/setup.*\.exe$/i.test(a.name),
+		) ??
+		assets.find(
+			(a) =>
+				typeof a?.name === "string" &&
+				/win|windows|x64/i.test(a.name) &&
 				/\.(exe|msi|zip)$/i.test(a.name),
 		) ??
 		assets.find(
@@ -127,21 +133,28 @@ export async function downloadAndOpenUpdate(
 	try {
 		const res = await fetch(asset.downloadUrl, {
 			headers: { "User-Agent": `Longwang/${APP_VERSION}` },
-			signal: AbortSignal.timeout(60000),
+			signal: AbortSignal.timeout(180_000),
 		});
 		if (!res.ok) {
 			throw new Error(`Download failed with HTTP ${res.status}`);
 		}
 		const bytes = new Uint8Array(await res.arrayBuffer());
+		if (bytes.byteLength < 1024) {
+			throw new Error("Downloaded update binary appears empty or corrupted.");
+		}
 		const updatesDir = join(tmpdir(), "longwang-updates");
 		mkdirSync(updatesDir, { recursive: true });
 		const targetPath = join(updatesDir, basename(asset.name));
 		writeFileSync(targetPath, bytes);
-		try {
-			const { Utils } = await import("electrobun/main");
-			Utils.openPath(targetPath);
-		} catch {
-			Bun.spawn(["cmd.exe", "/c", "start", "", targetPath]);
+		if (targetPath.toLowerCase().endsWith(".exe")) {
+			Bun.spawn([targetPath], { detached: true });
+		} else {
+			try {
+				const { Utils } = await import("electrobun/main");
+				Utils.openPath(targetPath);
+			} catch {
+				Bun.spawn(["cmd.exe", "/c", "start", "", targetPath]);
+			}
 		}
 		return { ok: true, savedPath: targetPath };
 	} catch (err) {

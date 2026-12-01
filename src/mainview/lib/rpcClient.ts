@@ -1,4 +1,5 @@
 import { Electroview } from "electrobun/view";
+import type { AiStreamEvent } from "../../shared/aiTypes";
 import type { DebugSessionState } from "../../shared/ideTypes";
 import type { LongwangRPCSchema, LspDiagnostic } from "../../shared/rpcSchema";
 import type { UpdateCheckResult } from "../../shared/updaterTypes";
@@ -11,15 +12,19 @@ type DiagnosticsListener = (payload: {
 }) => void;
 type UpdateListener = (payload: UpdateCheckResult) => void;
 type DebugListener = (payload: DebugSessionState) => void;
+type AiStreamListener = (payload: AiStreamEvent) => void;
+type ExternalFileListener = (payload: { filePath: string; content: string }) => void;
 
 const ptyOutputListeners = new Set<PtyOutputListener>();
 const ptyExitListeners = new Set<PtyExitListener>();
 const diagnosticsListeners = new Set<DiagnosticsListener>();
 const updateListeners = new Set<UpdateListener>();
 const debugListeners = new Set<DebugListener>();
+const aiStreamListeners = new Set<AiStreamListener>();
+const externalFileListeners = new Set<ExternalFileListener>();
 
 const rpc = Electroview.defineRPC<LongwangRPCSchema>({
-	maxRequestTime: 30000,
+	maxRequestTime: 180000,
 	handlers: {
 		messages: {
 			ptyOutput: (payload) => {
@@ -36,6 +41,12 @@ const rpc = Electroview.defineRPC<LongwangRPCSchema>({
 			},
 			dbgState: (payload) => {
 				for (const fn of debugListeners) fn(payload);
+			},
+			aiStream: (payload) => {
+				for (const fn of aiStreamListeners) fn(payload);
+			},
+			externalFileUpdated: (payload) => {
+				for (const fn of externalFileListeners) fn(payload);
 			},
 		},
 	},
@@ -67,4 +78,14 @@ export function onUpdateAvailable(fn: UpdateListener): () => void {
 export function onDbgState(fn: DebugListener): () => void {
 	debugListeners.add(fn);
 	return () => debugListeners.delete(fn);
+}
+
+export function onAiStream(fn: AiStreamListener): () => void {
+	aiStreamListeners.add(fn);
+	return () => aiStreamListeners.delete(fn);
+}
+
+export function onExternalFileUpdated(fn: ExternalFileListener): () => void {
+	externalFileListeners.add(fn);
+	return () => externalFileListeners.delete(fn);
 }

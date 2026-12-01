@@ -8,9 +8,18 @@
 #include "workspace_search.hpp"
 #include "wren_engine.hpp"
 
+#ifdef _WIN32
+  #define WIN32_LEAN_AND_MEAN
+  #define NOMINMAX
+  #include <windows.h>
+  #include <dpapi.h>
+  #include <wincrypt.h>
+#endif
+
 #include <format>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using lw::ConPtyTerminal;
 using lw::PieceTable;
@@ -24,7 +33,7 @@ void lw_free_string(const char* ptr) {
 }
 
 const char* lw_version(void) {
-    return "longwang_core/0.1.0 (C++23 + PieceTable + Wren 0.4.0 + ConPTY)";
+    return "longwang_core/0.2.0 (C++23 + PieceTable + Wren 0.4.0 + ConPTY + DPAPI)";
 }
 
 // ---------------------------------------------------------------------------
@@ -192,6 +201,72 @@ int lw_pty_is_alive(void* handle) {
 
 void lw_pty_destroy(void* handle) {
     delete static_cast<ConPtyTerminal*>(handle);
+}
+
+// ---------------------------------------------------------------------------
+// DPAPI Credential Vault
+// ---------------------------------------------------------------------------
+
+const char* lw_dpapi_protect(const char* plaintext_utf8, size_t len) {
+    if (!plaintext_utf8 || len == 0) return alloc_cstr("");
+#ifdef _WIN32
+    DATA_BLOB in_blob{};
+    in_blob.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(plaintext_utf8));
+    in_blob.cbData = static_cast<DWORD>(len);
+
+    DATA_BLOB out_blob{};
+    if (!CryptProtectData(&in_blob, L"LongwangAIVault", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out_blob)) {
+        return alloc_cstr("");
+    }
+
+    DWORD b64_len = 0;
+    CryptBinaryToStringA(out_blob.pbData, out_blob.cbData, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &b64_len);
+    std::string b64(b64_len, '\0');
+    if (b64_len > 0) {
+        CryptBinaryToStringA(out_blob.pbData, out_blob.cbData, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, b64.data(), &b64_len);
+        while (!b64.empty() && b64.back() == '\0') b64.pop_back();
+    }
+    LocalFree(out_blob.pbData);
+    return alloc_cstr("dpapi:" + b64);
+#else
+    return alloc_cstr(std::string(plaintext_utf8, len));
+#endif
+}
+
+const char* lw_dpapi_unprotect(const char* base64_cipher_utf8) {
+    if (!base64_cipher_utf8) return alloc_cstr("");
+    std::string_view sv(base64_cipher_utf8);
+    if (sv.empty()) return alloc_cstr("");
+    if (sv.starts_with("dpapi:")) {
+        sv.remove_prefix(6);
+    } else {
+        return alloc_cstr(sv);
+    }
+#ifdef _WIN32
+    DWORD bin_len = 0;
+    if (!CryptStringToBinaryA(sv.data(), static_cast<DWORD>(sv.size()), CRYPT_STRING_BASE64, nullptr, &bin_len, nullptr, nullptr) || bin_len == 0) {
+        return alloc_cstr("");
+    }
+    std::vector<BYTE> bin(bin_len);
+    if (!CryptStringToBinaryA(sv.data(), static_cast<DWORD>(sv.size()), CRYPT_STRING_BASE64, bin.data(), &bin_len, nullptr, nullptr)) {
+        return alloc_cstr("");
+    }
+
+    DATA_BLOB in_blob{};
+    in_blob.pbData = bin.data();
+    in_blob.cbData = bin_len;
+
+    DATA_BLOB out_blob{};
+    if (!CryptUnprotectData(&in_blob, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out_blob)) {
+        return alloc_cstr("");
+    }
+    std::string plain(reinterpret_cast<const char*>(out_blob.pbData), out_blob.cbData);
+    SecureZeroMemory(out_blob.pbData, out_blob.cbData);
+    LocalFree(out_blob.pbData);
+    return alloc_cstr(plain);
+#else
+    return alloc_cstr(sv);
+#endif
 }
 
 } // extern "C"

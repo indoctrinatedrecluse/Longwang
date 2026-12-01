@@ -39,6 +39,9 @@ target_include_directories(longwang_core PUBLIC
 )
 
 target_link_libraries(longwang_core PRIVATE wren_vm)
+if(WIN32)
+  target_link_libraries(longwang_core PRIVATE crypt32)
+endif()
 
 if(MSVC)
   target_compile_options(longwang_core PRIVATE /W4 /utf-8 /permissive-)
@@ -70,3 +73,16 @@ add_executable(longwang_core_tests tests/core_tests.cpp)
 target_include_directories(longwang_core_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(longwang_core_tests PRIVATE longwang_core)
 add_test(NAME longwang_core_tests COMMAND longwang_core_tests)
+
+# Single-file SFX Windows Installer Bootstrapper
+if(WIN32)
+  add_executable(longwang_sfx tools/longwang_sfx.cpp)
+  if(MSVC)
+    target_compile_options(longwang_sfx PRIVATE /W4 /utf-8 /permissive-)
+  endif()
+  set_target_properties(longwang_sfx PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}"
+  )
+endif()

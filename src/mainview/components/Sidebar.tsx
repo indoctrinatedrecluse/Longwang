@@ -1,5 +1,6 @@
 import {
 	Blocks,
+	Bot,
 	ChevronDown,
 	ChevronRight,
 	FileCode2,
@@ -10,6 +11,7 @@ import {
 	FolderPlus,
 	GitBranch,
 	History,
+	MessageSquareCode,
 	Palette,
 	Play,
 	RefreshCw,
@@ -18,6 +20,18 @@ import {
 	Trash2,
 } from "lucide-solid";
 import { For, Show, createEffect, createSignal } from "solid-js";
+import type {
+	AgentPermissionMode,
+	AgyBinaryStatus,
+	AiChatMessage,
+	AiCredentialView,
+	AiPendingApproval,
+	AiProviderId,
+	AiProviderMeta,
+	AiTestConnectionResult,
+	AiThreadSummary,
+	AiToolCallRecord,
+} from "../../shared/aiTypes";
 import type {
 	ConflictResolutionStrategy,
 	ExtensionLogEntry,
@@ -43,6 +57,8 @@ import type {
 	WrenPreset,
 } from "../../shared/rpcSchema";
 import type { LongwangTheme } from "../../shared/themeTypes";
+import AiChatPanel from "./AiChatPanel";
+import AntigravityPanel from "./AntigravityPanel";
 import CppKilnPanel from "./CppKilnPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import GitPanel from "./GitPanel";
@@ -52,6 +68,8 @@ export type SidebarTab =
 	| "explorer"
 	| "cpp"
 	| "git"
+	| "ai"
+	| "antigravity"
 	| "search"
 	| "wren"
 	| "crdt"
@@ -151,6 +169,47 @@ export interface SidebarProps {
 	onPreviewTheme: (theme: LongwangTheme) => void;
 	onSaveCustomTheme: (theme: LongwangTheme) => Promise<void>;
 	onImportTheme: () => Promise<void>;
+	// AI Oracle & Antigravity ACP props
+	aiExtensionEnabled: boolean;
+	acpExtensionEnabled: boolean;
+	aiCatalog: AiProviderMeta[];
+	aiCredentials: AiCredentialView[];
+	aiThreads: AiThreadSummary[];
+	activeAiThreadId: string;
+	activeAcpThreadId: string;
+	aiMessages: AiChatMessage[];
+	acpMessages: AiChatMessage[];
+	aiStreaming: boolean;
+	acpStreaming: boolean;
+	aiStreamingText: string;
+	acpStreamingText: string;
+	aiStreamingReasoning: string;
+	acpStreamingReasoning: string;
+	aiLiveToolCalls: AiToolCallRecord[];
+	acpLiveToolCalls: AiToolCallRecord[];
+	aiPendingApprovals: AiPendingApproval[];
+	acpBinaryStatus: AgyBinaryStatus | null;
+	onSelectAiThread: (threadId: string) => void;
+	onNewAiThread: () => void;
+	onSelectAcpThread: (threadId: string) => void;
+	onNewAcpThread: () => void;
+	onDeleteAiThread: (threadId: string) => void;
+	onOpenAiVault: () => void;
+	onFetchAiModels: (providerId: AiProviderId) => Promise<AiTestConnectionResult>;
+	onSendAi: (params: {
+		providerId: AiProviderId;
+		modelId: string;
+		mode: AgentPermissionMode;
+		prompt: string;
+	}) => Promise<void>;
+	onAbortAi: () => void;
+	onSendAcp: (params: { mode: AgentPermissionMode; prompt: string }) => Promise<void>;
+	onAbortAcp: () => void;
+	onApproveAgentTool: (source: "ai" | "acp", approvalId: string, approved: boolean) => void;
+	onRefreshAcpBinary: () => Promise<void>;
+	onPickAcpBinary: () => Promise<void>;
+	onLaunchAcpLogin: () => Promise<{ ok: boolean; message: string }>;
+	onInsertAiCode?: (code: string) => void;
 }
 
 export default function Sidebar(props: SidebarProps) {
@@ -316,6 +375,8 @@ export default function Sidebar(props: SidebarProps) {
 		{ id: "explorer", label: "Palace Explorer (檔案)", icon: FolderOpen },
 		{ id: "cpp", label: "Dragon Kiln C/C++23 IDE (龍窯)", icon: Flame },
 		{ id: "git", label: "East Sea Git SCM (版控)", icon: GitBranch },
+		{ id: "ai", label: "Longwang Oracle BYOK AI Chat (天機)", icon: MessageSquareCode },
+		{ id: "antigravity", label: "Antigravity ACP Agent (天行)", icon: Bot },
 		{ id: "search", label: "C++23 Sea Search (尋龍)", icon: Search },
 		{ id: "wren", label: "Wren Oracles (神文)", icon: Sparkles },
 		{ id: "crdt", label: "Night-Pearl CRDT & Piece Table (明珠)", icon: History },
@@ -790,6 +851,102 @@ export default function Sidebar(props: SidebarProps) {
 						onSaveCustomTheme={props.onSaveCustomTheme}
 						onImportTheme={props.onImportTheme}
 					/>
+				</Show>
+
+				<Show when={props.activeTab === "ai"}>
+					<Show
+						when={props.aiExtensionEnabled}
+						fallback={
+							<div class="p-4 text-xs text-[var(--lw-muted)] space-y-2">
+								<div class="font-semibold text-[var(--lw-amber)]">
+									Longwang Oracle Extension Disabled
+								</div>
+								<p>
+									Enable <strong>longwang.ui-ai-oracle</strong> inside Extension Manager to use BYOK Agentic AI Chat.
+								</p>
+								<button
+									type="button"
+									onClick={props.onOpenExtensionManager}
+									class="px-2.5 py-1 rounded border border-[var(--lw-jade)] text-[var(--lw-jade)]"
+								>
+									Open Extension Manager
+								</button>
+							</div>
+						}
+					>
+						<AiChatPanel
+							catalog={props.aiCatalog}
+							credentials={props.aiCredentials}
+							threads={props.aiThreads}
+							activeThreadId={props.activeAiThreadId}
+							messages={props.aiMessages}
+							streaming={props.aiStreaming}
+							streamingText={props.aiStreamingText}
+							streamingReasoning={props.aiStreamingReasoning}
+							liveToolCalls={props.aiLiveToolCalls}
+							pendingApprovals={props.aiPendingApprovals}
+							activeFilePath={props.activeFile}
+							onSelectThread={props.onSelectAiThread}
+							onNewThread={props.onNewAiThread}
+							onDeleteThread={props.onDeleteAiThread}
+							onOpenVault={props.onOpenAiVault}
+							onFetchModels={props.onFetchAiModels}
+							onSend={props.onSendAi}
+							onAbort={props.onAbortAi}
+							onApprove={(approvalId, approved) =>
+								props.onApproveAgentTool("ai", approvalId, approved)
+							}
+							onInsertCode={props.onInsertAiCode}
+						/>
+					</Show>
+				</Show>
+
+				<Show when={props.activeTab === "antigravity"}>
+					<Show
+						when={props.acpExtensionEnabled}
+						fallback={
+							<div class="p-4 text-xs text-[var(--lw-muted)] space-y-2">
+								<div class="font-semibold text-[var(--lw-amber)]">
+									Antigravity ACP Extension Disabled
+								</div>
+								<p>
+									Enable <strong>longwang.ui-antigravity-acp</strong> inside Extension Manager to use native Antigravity ACP.
+								</p>
+								<button
+									type="button"
+									onClick={props.onOpenExtensionManager}
+									class="px-2.5 py-1 rounded border border-[var(--lw-jade)] text-[var(--lw-jade)]"
+								>
+									Open Extension Manager
+								</button>
+							</div>
+						}
+					>
+						<AntigravityPanel
+							binaryStatus={props.acpBinaryStatus}
+							threads={props.aiThreads}
+							activeThreadId={props.activeAcpThreadId}
+							messages={props.acpMessages}
+							streaming={props.acpStreaming}
+							streamingText={props.acpStreamingText}
+							streamingReasoning={props.acpStreamingReasoning}
+							liveToolCalls={props.acpLiveToolCalls}
+							pendingApprovals={props.aiPendingApprovals}
+							activeFilePath={props.activeFile}
+							onRefreshBinary={props.onRefreshAcpBinary}
+							onPickBinary={props.onPickAcpBinary}
+							onLogin={props.onLaunchAcpLogin}
+							onSelectThread={props.onSelectAcpThread}
+							onNewThread={props.onNewAcpThread}
+							onDeleteThread={props.onDeleteAiThread}
+							onSend={props.onSendAcp}
+							onAbort={props.onAbortAcp}
+							onApprove={(approvalId, approved) =>
+								props.onApproveAgentTool("acp", approvalId, approved)
+							}
+							onInsertCode={props.onInsertAiCode}
+						/>
+					</Show>
 				</Show>
 			</div>
 		</aside>

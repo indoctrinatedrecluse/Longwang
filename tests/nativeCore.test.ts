@@ -5,12 +5,28 @@ import { join, resolve } from "node:path";
 import {
 	NativeConPty,
 	NativePieceTable,
+	dpapiProtect,
+	dpapiUnprotect,
 	evalWren,
 	getCoreVersion,
 	getCppOutline,
 	listWorkspaceFiles,
 	searchWorkspace,
 } from "../src/bun/nativeCore";
+import { ThinkTagSplitter } from "../src/bun/aiChatEngine";
+import {
+	AI_PROVIDER_CATALOG,
+	getDecryptedApiKey,
+	listCredentialViews,
+	normalizeBaseUrl,
+	saveCredentialConfig,
+} from "../src/bun/aiProviderRegistry";
+import { getAgyBinaryStatus } from "../src/bun/antigravityAcp";
+import {
+	preprocessMarkdownForStream,
+	renderMarkdownHtml,
+} from "../src/mainview/lib/markdownParser";
+import { readFileSync } from "node:fs";
 import {
 	createCompanionHeaderOrSource,
 	findCompanionHeaderOrSource,
@@ -495,5 +511,91 @@ describe("Longwang Modular Language Packs, License Gating & IDE Engines", () => 
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
+	});
+});
+
+describe("Longwang AI Oracle, DPAPI Vault, Antigravity ACP & Markdown", () => {
+	test("encrypts API keys via native Win32 DPAPI and persists encrypted vault rows", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-dpapi-"));
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dir);
+			const cipher = dpapiProtect("sk-test-longwang-dragon-secret-12345");
+			expect(cipher.length).toBeGreaterThan(20);
+			expect(cipher).not.toContain("dragon-secret");
+			expect(dpapiUnprotect(cipher)).toBe("sk-test-longwang-dragon-secret-12345");
+
+			saveCredentialConfig(store, {
+				providerId: "openrouter",
+				apiKey: "sk-or-v1-secret-999",
+				customBaseUrl: "https://custom.openrouter.example/v1/",
+				defaultModel: "deepseek/deepseek-r1",
+				discoveredModels: ["deepseek/deepseek-r1", "openai/gpt-4.1"],
+			});
+
+			expect(getDecryptedApiKey(store, "openrouter")).toBe("sk-or-v1-secret-999");
+			const rawRow = store.getAiCredential("openrouter");
+			expect(rawRow?.encryptedKey).not.toContain("sk-or-v1-secret-999");
+			expect(normalizeBaseUrl(rawRow?.customBaseUrl, "fallback")).toBe(
+				"https://custom.openrouter.example/v1",
+			);
+
+			const views = listCredentialViews(store);
+			expect(views.length).toBe(AI_PROVIDER_CATALOG.length);
+			expect(views.find((v) => v.providerId === "openrouter")?.hasKey).toBe(true);
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+
+	test("ThinkTagSplitter separates <think> reasoning deltas across chunk boundaries", () => {
+		const splitter = new ThinkTagSplitter();
+		const c1 = splitter.push("Preface <thi");
+		const c2 = splitter.push("nk>step one");
+		const c3 = splitter.push(" step two</think>Final answer.");
+		const c4 = splitter.flush();
+		const fullText = c1.text + c2.text + c3.text + c4.text;
+		const fullReasoning = c1.reasoning + c2.reasoning + c3.reasoning + c4.reasoning;
+		expect(fullText).toBe("Preface Final answer.");
+		expect(fullReasoning).toBe("step one step two");
+	});
+
+	test("detects Antigravity ACP binary and provides manual/install fallback hints", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-acp-"));
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dir);
+			const status = await getAgyBinaryStatus(store);
+			expect(status.installGuide.length).toBeGreaterThanOrEqual(2);
+			expect(status.accountHint).toContain("Google");
+			expect(status.searchedPaths.length).toBeGreaterThanOrEqual(1);
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+
+	test("renders streamed Markdown with unclosed fences and strips dangerous scripts", () => {
+		const streamed = "Here is C++23:\n```cpp\nint main() { return 0; }";
+		expect(preprocessMarkdownForStream(streamed).endsWith("```")).toBe(true);
+		const html = renderMarkdownHtml(`${streamed}\n<script>alert(1)</script>`);
+		expect(html).toContain("<pre><code>");
+		expect(html).toContain("lw-md-copy-btn");
+		expect(html).not.toContain("<script>");
+		const plain = renderMarkdownHtml("Plain unformatted status output.");
+		expect(plain).toContain("Plain unformatted status output.");
+	});
+
+	test("extracts v0.2.0 notes from CHANGELOG.md cleanly", () => {
+		const changelog = readFileSync(resolve(process.cwd(), "CHANGELOG.md"), "utf8");
+		const notes = extractChangelogForVersion(changelog, "0.2.0");
+		expect(notes).toContain("Longwang Oracle");
+		expect(notes).toContain("Antigravity ACP");
+		expect(notes).not.toContain("Initial Public Release of Longwang");
 	});
 });

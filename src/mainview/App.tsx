@@ -43,7 +43,17 @@ import type {
 } from "../shared/rpcSchema";
 import type { LongwangTheme } from "../shared/themeTypes";
 import type { ToolchainResolutionReport } from "../shared/toolchainTypes";
+import type {
+	AgyBinaryStatus,
+	AiChatMessage,
+	AiCredentialView,
+	AiPendingApproval,
+	AiProviderMeta,
+	AiThreadSummary,
+	AiToolCallRecord,
+} from "../shared/aiTypes";
 import AboutModal from "./components/AboutModal";
+import AiCredentialsModal from "./components/AiCredentialsModal";
 import BackdropStage, { type BackdropMode } from "./components/BackdropStage";
 import CodeMirrorPane, {
 	type IncrementalChange,
@@ -63,7 +73,9 @@ import { wireDialogLightDismiss } from "./lib/dialogUtils";
 import { LoroBufferManager } from "./lib/loroBuffer";
 import {
 	hostRpc,
+	onAiStream,
 	onDbgState,
+	onExternalFileUpdated,
 	onLspDiagnostics,
 	onUpdateAvailable,
 } from "./lib/rpcClient";
@@ -197,9 +209,29 @@ export default function App() {
 	const [updaterModalOpen, setUpdaterModalOpen] = createSignal(false);
 	const [aboutModalOpen, setAboutModalOpen] = createSignal(false);
 	const [docsModalOpen, setDocsModalOpen] = createSignal(false);
+	const [aiVaultModalOpen, setAiVaultModalOpen] = createSignal(false);
 	const [updateResult, setUpdateResult] = createSignal<UpdateCheckResult | null>(
 		null,
 	);
+
+	// AI Oracle & Antigravity ACP State
+	const [aiCatalog, setAiCatalog] = createSignal<AiProviderMeta[]>([]);
+	const [aiCredentials, setAiCredentials] = createSignal<AiCredentialView[]>([]);
+	const [aiThreads, setAiThreads] = createSignal<AiThreadSummary[]>([]);
+	const [activeAiThreadId, setActiveAiThreadId] = createSignal<string>(crypto.randomUUID());
+	const [activeAcpThreadId, setActiveAcpThreadId] = createSignal<string>(crypto.randomUUID());
+	const [aiMessages, setAiMessages] = createSignal<AiChatMessage[]>([]);
+	const [acpMessages, setAcpMessages] = createSignal<AiChatMessage[]>([]);
+	const [aiStreaming, setAiStreaming] = createSignal(false);
+	const [acpStreaming, setAcpStreaming] = createSignal(false);
+	const [aiStreamingText, setAiStreamingText] = createSignal("");
+	const [acpStreamingText, setAcpStreamingText] = createSignal("");
+	const [aiStreamingReasoning, setAiStreamingReasoning] = createSignal("");
+	const [acpStreamingReasoning, setAcpStreamingReasoning] = createSignal("");
+	const [aiLiveToolCalls, setAiLiveToolCalls] = createSignal<AiToolCallRecord[]>([]);
+	const [acpLiveToolCalls, setAcpLiveToolCalls] = createSignal<AiToolCallRecord[]>([]);
+	const [aiPendingApprovals, setAiPendingApprovals] = createSignal<AiPendingApproval[]>([]);
+	const [acpBinaryStatus, setAcpBinaryStatus] = createSignal<AgyBinaryStatus | null>(null);
 
 	const [newEntryState, setNewEntryState] = createSignal<{
 		parentDir: string;
@@ -231,6 +263,8 @@ export default function App() {
 	const runnerExtEnabled = createMemo(() => hasSlot("polyglot-runner"));
 	const gdbExtEnabled = createMemo(() => hasSlot("cpp-debugger"));
 	const asmExtEnabled = createMemo(() => hasSlot("cpp-explorer"));
+	const aiExtEnabled = createMemo(() => hasSlot("sidebar-ai"));
+	const acpExtEnabled = createMemo(() => hasSlot("sidebar-antigravity"));
 
 	const activeDebugLineForCurrentTab = createMemo(() => {
 		const st = debugState();
@@ -1194,6 +1228,9 @@ export default function App() {
 		{ id: "search", category: "SEARCH", label: "Search: C++23 Multi-Threaded Find in Files", shortcut: "Ctrl+Shift+F", run: () => { setShowSidebar(true); setSidebarTab("search"); } },
 		{ id: "wren", category: "WREN", label: "Wren: Open Wren Oracles Studio", run: () => { setShowSidebar(true); setSidebarTab("wren"); } },
 		{ id: "crdt", category: "CRDT", label: "Loro: Open Night-Pearl CRDT & Piece Table Inspector", run: () => { setShowSidebar(true); setSidebarTab("crdt"); } },
+		{ id: "ai-chat", category: "AI", label: "AI Oracle: Open BYOK Agentic AI Chat", shortcut: "Ctrl+Shift+I", run: () => { setShowSidebar(true); setSidebarTab("ai"); } },
+		{ id: "ai-vault", category: "AI", label: "AI Vault: Configure Encrypted BYOK Credentials", run: () => setAiVaultModalOpen(true) },
+		{ id: "acp-chat", category: "AI", label: "Antigravity: Open Native ACP Agent Panel", shortcut: "Ctrl+Shift+A", run: () => { setShowSidebar(true); setSidebarTab("antigravity"); } },
 		{ id: "ext-modal", category: "EXT", label: "Extensions: Open Extension Manager (.lwext / .dll)", shortcut: "Ctrl+Shift+X", run: () => setExtModalOpen(true) },
 		{ id: "theme-modal", category: "THEME", label: "Themes: Open Imperial Theme Studio (.lwtheme)", shortcut: "Ctrl+,", run: () => setThemeModalOpen(true) },
 		{ id: "shortcuts-modal", category: "HELP", label: "Help: View Keyboard Shortcuts", run: () => setShortcutsModalOpen(true) },
@@ -1271,6 +1308,10 @@ export default function App() {
 			id: "tools",
 			label: "Tools",
 			items: [
+				{ id: "m-ai-chat", label: "Oracle BYOK AI Chat", shortcut: "Ctrl+Shift+I", action: () => { setShowSidebar(true); setSidebarTab("ai"); } },
+				{ id: "m-acp-chat", label: "Antigravity ACP Agent", shortcut: "Ctrl+Shift+A", action: () => { setShowSidebar(true); setSidebarTab("antigravity"); } },
+				{ id: "m-ai-vault", label: "AI Vault Credentials...", action: () => setAiVaultModalOpen(true) },
+				{ separator: true },
 				{ id: "m-ext", label: "Extension Manager (.lwext / .dll)...", shortcut: "Ctrl+Shift+X", action: () => setExtModalOpen(true) },
 				{ id: "m-wren", label: "Wren Oracles Studio", action: () => { setShowSidebar(true); setSidebarTab("wren"); } },
 				{ id: "m-crdt", label: "Night-Pearl CRDT Inspector", action: () => { setShowSidebar(true); setSidebarTab("crdt"); } },
@@ -1311,6 +1352,75 @@ export default function App() {
 			setDebugState(st);
 			if (st.paused && st.currentFile && st.currentLine) {
 				setJumpTarget({ line: st.currentLine, col: 1, nonce: Date.now() });
+			}
+		});
+
+		const unsubExternal = onExternalFileUpdated(({ filePath, content }) => {
+			const normTarget = filePath.replace(/\\/g, "/").toLowerCase();
+			setTabs((prev) =>
+				prev.map((tab) => {
+					if (tab.path.replace(/\\/g, "/").toLowerCase() !== normTarget) return tab;
+					loro.initDocument(tab.path, content);
+					return {
+						...tab,
+						text: content,
+						savedText: content,
+						dirty: false,
+						externalVersion: tab.externalVersion + 1,
+					};
+				}),
+			);
+			const listedRoot = workspaceRoot();
+			if (listedRoot) {
+				void hostRpc.listWorkspaceFiles({ root: listedRoot }).then((res) => {
+					setWorkspaceFiles(res.files);
+				});
+			}
+		});
+
+		const unsubAi = onAiStream((ev) => {
+			const isAcp = ev.source === "acp";
+			if (ev.type === "text-delta") {
+				if (isAcp) setAcpStreamingText((s) => s + ev.text);
+				else setAiStreamingText((s) => s + ev.text);
+			} else if (ev.type === "reasoning-delta") {
+				if (isAcp) setAcpStreamingReasoning((s) => s + ev.text);
+				else setAiStreamingReasoning((s) => s + ev.text);
+			} else if (ev.type === "tool-update") {
+				const setter = isAcp ? setAcpLiveToolCalls : setAiLiveToolCalls;
+				setter((prev) => {
+					const idx = prev.findIndex((t) => t.id === ev.toolCall.id);
+					if (idx === -1) return [...prev, ev.toolCall];
+					const next = prev.slice();
+					next[idx] = ev.toolCall;
+					return next;
+				});
+			} else if (ev.type === "approval-request") {
+				setAiPendingApprovals((prev) => [...prev, ev.approval]);
+			} else if (ev.type === "done") {
+				setAiPendingApprovals((prev) =>
+					prev.filter((a) => !(a.source === ev.source && a.threadId === ev.threadId)),
+				);
+				if (isAcp) {
+					setAcpStreaming(false);
+					setAcpStreamingText("");
+					setAcpStreamingReasoning("");
+					setAcpLiveToolCalls([]);
+					if (ev.threadId === activeAcpThreadId()) {
+						setAcpMessages((prev) => [...prev, ev.message]);
+					}
+				} else {
+					setAiStreaming(false);
+					setAiStreamingText("");
+					setAiStreamingReasoning("");
+					setAiLiveToolCalls([]);
+					if (ev.threadId === activeAiThreadId()) {
+						setAiMessages((prev) => [...prev, ev.message]);
+					}
+				}
+				void hostRpc.aiListThreads({ workspaceRoot: workspaceRoot() }).then((r) => {
+					setAiThreads(r.threads);
+				});
 			}
 		});
 
@@ -1367,6 +1477,14 @@ export default function App() {
 			} else if (e.ctrlKey && e.shiftKey && key === "x") {
 				e.preventDefault();
 				setExtModalOpen(true);
+			} else if (e.ctrlKey && e.shiftKey && key === "i") {
+				e.preventDefault();
+				setShowSidebar(true);
+				setSidebarTab("ai");
+			} else if (e.ctrlKey && e.shiftKey && key === "a") {
+				e.preventDefault();
+				setShowSidebar(true);
+				setSidebarTab("antigravity");
 			} else if (e.ctrlKey && e.shiftKey && key === "f") {
 				e.preventDefault();
 				setShowSidebar(true);
@@ -1424,6 +1542,8 @@ export default function App() {
 			unsubDiag();
 			unsubUpdate();
 			unsubDbg();
+			unsubExternal();
+			unsubAi();
 			window.removeEventListener("keydown", onGlobalKey);
 		});
 
@@ -1433,10 +1553,17 @@ export default function App() {
 		setRecentWorkspaces(startup.recentWorkspaces);
 		setWrenPresets(startup.wrenPresets);
 
-		const [themeRes, extRes] = await Promise.all([
+		const [themeRes, extRes, vaultRes, threadsRes, acpStatusRes] = await Promise.all([
 			hostRpc.themeList({ rootPath: startup.workspaceRoot }),
 			hostRpc.extList({ rootPath: startup.workspaceRoot }),
+			hostRpc.aiGetCatalogAndVault(),
+			hostRpc.aiListThreads({ workspaceRoot: startup.workspaceRoot }),
+			hostRpc.acpGetStatus({}),
 		]);
+		setAiCatalog(vaultRes.catalog);
+		setAiCredentials(vaultRes.credentials);
+		setAiThreads(threadsRes.threads);
+		setAcpBinaryStatus(acpStatusRes);
 
 		setThemes(themeRes.themes);
 		setActiveThemeId(themeRes.activeThemeId);
@@ -1813,6 +1940,157 @@ export default function App() {
 								} else if (res.error) {
 									showToast(res.error);
 								}
+							}}
+							aiExtensionEnabled={aiExtEnabled()}
+							acpExtensionEnabled={acpExtEnabled()}
+							aiCatalog={aiCatalog()}
+							aiCredentials={aiCredentials()}
+							aiThreads={aiThreads()}
+							activeAiThreadId={activeAiThreadId()}
+							activeAcpThreadId={activeAcpThreadId()}
+							aiMessages={aiMessages()}
+							acpMessages={acpMessages()}
+							aiStreaming={aiStreaming()}
+							acpStreaming={acpStreaming()}
+							aiStreamingText={aiStreamingText()}
+							acpStreamingText={acpStreamingText()}
+							aiStreamingReasoning={aiStreamingReasoning()}
+							acpStreamingReasoning={acpStreamingReasoning()}
+							aiLiveToolCalls={aiLiveToolCalls()}
+							acpLiveToolCalls={acpLiveToolCalls()}
+							aiPendingApprovals={aiPendingApprovals()}
+							acpBinaryStatus={acpBinaryStatus()}
+							onSelectAiThread={(tid) => {
+								setActiveAiThreadId(tid);
+								void hostRpc.aiGetMessages({ threadId: tid }).then((r) => {
+									setAiMessages(r.messages);
+								});
+							}}
+							onNewAiThread={() => {
+								setActiveAiThreadId(crypto.randomUUID());
+								setAiMessages([]);
+							}}
+							onSelectAcpThread={(tid) => {
+								setActiveAcpThreadId(tid);
+								void hostRpc.aiGetMessages({ threadId: tid }).then((r) => {
+									setAcpMessages(r.messages);
+								});
+							}}
+							onNewAcpThread={() => {
+								setActiveAcpThreadId(crypto.randomUUID());
+								setAcpMessages([]);
+							}}
+							onDeleteAiThread={(tid) => {
+								void hostRpc.aiDeleteThread({ threadId: tid }).then(() => {
+									setAiThreads((prev) => prev.filter((t) => t.id !== tid));
+									if (tid === activeAiThreadId()) {
+										setActiveAiThreadId(crypto.randomUUID());
+										setAiMessages([]);
+									}
+									if (tid === activeAcpThreadId()) {
+										setActiveAcpThreadId(crypto.randomUUID());
+										setAcpMessages([]);
+									}
+								});
+							}}
+							onOpenAiVault={() => setAiVaultModalOpen(true)}
+							onFetchAiModels={(providerId) =>
+								hostRpc.aiTestConnection({ providerId }).then(async (res) => {
+									if (res.ok) {
+										const fresh = await hostRpc.aiGetCatalogAndVault();
+										setAiCredentials(fresh.credentials);
+									}
+									return res;
+								})
+							}
+							onSendAi={async ({ providerId, modelId, mode, prompt }) => {
+								const tid = activeAiThreadId();
+								setAiMessages((prev) => [
+									...prev,
+									{
+										id: crypto.randomUUID(),
+										role: "user",
+										content: prompt,
+										providerId,
+										model: modelId,
+										createdAt: new Date().toISOString(),
+									},
+								]);
+								setAiStreaming(true);
+								setAiStreamingText("");
+								setAiStreamingReasoning("");
+								setAiLiveToolCalls([]);
+								try {
+									await hostRpc.aiSendMessage({
+										threadId: tid,
+										providerId,
+										modelId,
+										mode,
+										workspaceRoot: workspaceRoot(),
+										prompt,
+										activeFilePath: activePath(),
+									});
+								} catch (err) {
+									setAiStreaming(false);
+									showToast(err instanceof Error ? err.message : String(err));
+								}
+							}}
+							onAbortAi={() => void hostRpc.aiAbortRun({ threadId: activeAiThreadId() })}
+							onSendAcp={async ({ mode, prompt }) => {
+								const tid = activeAcpThreadId();
+								setAcpMessages((prev) => [
+									...prev,
+									{
+										id: crypto.randomUUID(),
+										role: "user",
+										content: prompt,
+										providerId: "antigravity",
+										model: "antigravity-acp",
+										createdAt: new Date().toISOString(),
+									},
+								]);
+								setAcpStreaming(true);
+								setAcpStreamingText("");
+								setAcpStreamingReasoning("");
+								setAcpLiveToolCalls([]);
+								try {
+									await hostRpc.acpSendPrompt({
+										threadId: tid,
+										mode,
+										workspaceRoot: workspaceRoot(),
+										prompt,
+										activeFilePath: activePath(),
+									});
+								} catch (err) {
+									setAcpStreaming(false);
+									showToast(err instanceof Error ? err.message : String(err));
+								}
+							}}
+							onAbortAcp={() => void hostRpc.acpAbortRun({ threadId: activeAcpThreadId() })}
+							onApproveAgentTool={(source, approvalId, approved) => {
+								setAiPendingApprovals((prev) =>
+									prev.filter((a) => a.approvalId !== approvalId),
+								);
+								void hostRpc.aiResolveApproval({ source, approvalId, approved });
+							}}
+							onRefreshAcpBinary={async () => {
+								setAcpBinaryStatus(await hostRpc.acpGetStatus({}));
+							}}
+							onPickAcpBinary={async () => {
+								setAcpBinaryStatus(await hostRpc.acpPickExecutable());
+							}}
+							onLaunchAcpLogin={() => hostRpc.acpLaunchLogin()}
+							onInsertAiCode={(code) => {
+								const tab = activeTab();
+								if (!tab) {
+									void navigator.clipboard?.writeText(code);
+									showToast("No active tab — copied code snippet instead");
+									return;
+								}
+								applyExternalTextToActive(
+									tab.text ? `${tab.text.replace(/\s*$/, "")}\n\n${code}` : code,
+								);
+								showToast(`Inserted snippet into ${tab.name}`);
 							}}
 						/>
 					</Show>
@@ -2277,7 +2555,7 @@ export default function App() {
 							class="hover:text-[var(--lw-jade)]"
 							title="Check for Updates"
 						>
-							v{updateResult()?.currentVersion ?? "0.1.0"}
+							v{updateResult()?.currentVersion ?? "0.2.0"}
 						</button>
 						<button
 							type="button"
@@ -2447,10 +2725,34 @@ export default function App() {
 
 			<AboutModal
 				open={aboutModalOpen()}
-				version={updateResult()?.currentVersion ?? "0.1.0"}
+				version={updateResult()?.currentVersion ?? "0.2.0"}
 				coreVersion={coreVersion()}
 				onOpenDocs={() => setDocsModalOpen(true)}
 				onClose={() => setAboutModalOpen(false)}
+			/>
+
+			<AiCredentialsModal
+				open={aiVaultModalOpen()}
+				catalog={aiCatalog()}
+				credentials={aiCredentials()}
+				onSaveCredential={async ({
+					providerId,
+					apiKey,
+					customBaseUrl,
+					defaultModel,
+					discoveredModels,
+				}) => {
+					const res = await hostRpc.aiSaveCredential({
+						providerId,
+						apiKey,
+						customBaseUrl,
+						defaultModel,
+						discoveredModels,
+					});
+					setAiCredentials(res.credentials);
+				}}
+				onTestConnection={(params) => hostRpc.aiTestConnection(params)}
+				onClose={() => setAiVaultModalOpen(false)}
 			/>
 
 			<DocsModal

@@ -89,15 +89,6 @@
 
 ---
 
-## 🎬 Backdrop Media Placement
-
-- **Alternative High-Resolution Stills** (`.png` / `.webp`) → `src/mainview/public/backdrops/stills/`
-  - `palace-courtyard-still.png`, `pearl-sanctum-still.png`, `imperial-scroll-still.png`, `coral-bastion-still.png`
-- **Moving Cinematic Video Realms** (`.mp4` / `.webm`) → `src/mainview/public/backdrops/videos/`
-  - `east-sea-palace.mp4`, `abyssal-dragon-coil.mp4`, `storm-tide-throne.mp4`, `jade-lantern-trench.mp4`
-
----
-
 ## 🚀 Building & Running
 
 ```powershell
