@@ -1,0 +1,425 @@
+import {
+	ArrowLeftRight,
+	Braces,
+	Eraser,
+	FileCode2,
+	FlaskConical,
+	FolderPlus,
+	Hammer,
+	Play,
+	Search,
+	Wand2,
+} from "lucide-solid";
+import { For, Show, createSignal } from "solid-js";
+import type {
+	CppBuildResult,
+	CppOutlineResult,
+	CppProjectInfo,
+	CppSymbolLocation,
+} from "../../shared/rpcSchema";
+
+export interface CppKilnPanelProps {
+	activeFile: string | null;
+	activeIsCpp: boolean;
+	cppInfo: CppProjectInfo | null;
+	cppOutline: CppOutlineResult | null;
+	cppBuildResult: CppBuildResult | null;
+	cppBuilding: boolean;
+	onOpenFile: (path: string, line?: number, col?: number) => void;
+	onCppBuild: (
+		config: "Debug" | "Release" | "RelWithDebInfo",
+		target?: string,
+	) => Promise<void>;
+	onCppClean: () => Promise<void>;
+	onCppTest: () => Promise<void>;
+	onCppRunSingle: () => Promise<void>;
+	onCppFormat: () => Promise<void>;
+	onCppSwitchCompanion: () => Promise<void>;
+	onCppScaffold: (projectName: string) => Promise<void>;
+	onWriteClangFormat: (
+		style: "LLVM" | "Google" | "Chromium" | "Microsoft",
+	) => Promise<void>;
+	onSearchCppSymbol: (symbol: string) => Promise<CppSymbolLocation[]>;
+	onRunExecutableInPty: (exePath: string, args: string) => Promise<void>;
+}
+
+export default function CppKilnPanel(props: CppKilnPanelProps) {
+	const [buildConfig, setBuildConfig] = createSignal<
+		"Debug" | "Release" | "RelWithDebInfo"
+	>("Release");
+	const [selectedTarget, setSelectedTarget] = createSignal("");
+	const [exeArgs, setExeArgs] = createSignal("");
+	const [scaffoldName, setScaffoldName] = createSignal("dragon_app");
+	const [symbolQuery, setSymbolQuery] = createSignal("");
+	const [symbolResults, setSymbolResults] = createSignal<CppSymbolLocation[]>([]);
+
+	async function handleSymbolSearch(e: Event) {
+		e.preventDefault();
+		if (!symbolQuery().trim()) return;
+		const res = await props.onSearchCppSymbol(symbolQuery().trim());
+		setSymbolResults(res);
+	}
+
+	return (
+		<div class="flex flex-col h-full min-h-0">
+			<div class="p-3 border-b border-[var(--lw-border)] space-y-2.5">
+				<div class="flex items-center justify-between">
+					<div>
+						<div class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
+							Dragon Kiln · C/C++23 IDE
+						</div>
+						<div class="text-[11px] text-[var(--lw-muted)]">
+							CMake · MSVC/Ninja · CTest · Outline
+						</div>
+					</div>
+					<Show when={props.activeIsCpp}>
+						<div class="flex items-center gap-1">
+							<button
+								type="button"
+								title="Switch Header/Source (Alt+O)"
+								onClick={() => void props.onCppSwitchCompanion()}
+								class="p-1.5 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-[var(--lw-text)]"
+							>
+								<ArrowLeftRight class="w-3.5 h-3.5" />
+							</button>
+							<button
+								type="button"
+								title="Format with clang-format (Shift+Alt+F)"
+								onClick={() => void props.onCppFormat()}
+								class="p-1.5 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-[var(--lw-jade)]"
+							>
+								<Wand2 class="w-3.5 h-3.5" />
+							</button>
+						</div>
+					</Show>
+				</div>
+
+				{/* Toolchain Badges */}
+				<Show when={props.cppInfo}>
+					{(info) => (
+						<div class="flex flex-wrap gap-1 text-[10px] font-mono-code">
+							<span
+								class={`px-1.5 py-0.5 rounded border ${
+									info().toolchain.vcvarsPath
+										? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
+										: "border-[var(--lw-border)] text-[var(--lw-muted)]"
+								}`}
+							>
+								{info().toolchain.vcvarsPath ? "MSVC C++23" : "No MSVC"}
+							</span>
+							<span
+								class={`px-1.5 py-0.5 rounded border ${
+									info().hasCMake
+										? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
+										: "border-[var(--lw-border)] text-[var(--lw-muted)]"
+								}`}
+							>
+								{info().hasCMake ? "CMake" : "No CMake"}
+							</span>
+							<span
+								class={`px-1.5 py-0.5 rounded border ${
+									info().toolchain.clangFormatPath
+										? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
+										: "border-[var(--lw-border)] text-[var(--lw-muted)]"
+								}`}
+							>
+								{info().toolchain.clangFormatPath ? "clang-format" : "No fmt"}
+							</span>
+							<span
+								class={`px-1.5 py-0.5 rounded border ${
+									info().toolchain.clangdPath
+										? "border-[var(--lw-jade)]/40 text-[var(--lw-jade)]"
+										: "border-[var(--lw-border)] text-[var(--lw-muted)]"
+								}`}
+							>
+								{info().toolchain.clangdPath ? "clangd" : "Outline+MSVC"}
+							</span>
+						</div>
+					)}
+				</Show>
+
+				{/* Scaffold CMake C++23 Project when no CMakeLists.txt exists */}
+				<Show when={props.cppInfo && !props.cppInfo.hasCMake}>
+					<div class="p-2 rounded border border-[var(--lw-amber)]/35 bg-[var(--lw-bg-void)] space-y-1.5">
+						<div class="text-[11px] font-medium text-[var(--lw-amber)]">
+							No CMakeLists.txt detected
+						</div>
+						<div class="flex gap-1.5">
+							<input
+								type="text"
+								value={scaffoldName()}
+								onInput={(e) => setScaffoldName(e.currentTarget.value)}
+								placeholder="project_name"
+								aria-label="New C++23 CMake project name"
+								class="flex-1 min-w-0 px-2 py-1 text-xs font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)]"
+							/>
+							<button
+								type="button"
+								onClick={() => void props.onCppScaffold(scaffoldName())}
+								class="px-2 py-1 text-xs rounded bg-[var(--lw-amber)] text-[#120b02] font-semibold flex items-center gap-1"
+							>
+								<FolderPlus class="w-3 h-3" />
+								Init C++23
+							</button>
+						</div>
+					</div>
+				</Show>
+
+				{/* Build Config & Target Controls */}
+				<Show when={props.cppInfo?.hasCMake}>
+					<div class="grid grid-cols-2 gap-1.5">
+						<select
+							aria-label="CMake Build Configuration"
+							value={buildConfig()}
+							onChange={(e) =>
+								setBuildConfig(
+									e.currentTarget.value as "Debug" | "Release" | "RelWithDebInfo",
+								)
+							}
+							class="px-2 py-1 text-xs rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+						>
+							<option value="Release">Release</option>
+							<option value="Debug">Debug</option>
+							<option value="RelWithDebInfo">RelWithDebInfo</option>
+						</select>
+						<select
+							aria-label="CMake Target"
+							value={selectedTarget()}
+							onChange={(e) => setSelectedTarget(e.currentTarget.value)}
+							class="px-2 py-1 text-xs rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+						>
+							<option value="">All Targets</option>
+							<For each={props.cppInfo?.targets ?? []}>
+								{(t) => <option value={t}>{t}</option>}
+							</For>
+						</select>
+					</div>
+				</Show>
+
+				<div class="flex flex-wrap gap-1.5">
+					<Show when={props.cppInfo?.hasCMake}>
+						<button
+							type="button"
+							disabled={props.cppBuilding}
+							onClick={() =>
+								void props.onCppBuild(
+									buildConfig(),
+									selectedTarget() || undefined,
+								)
+							}
+							class="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-[var(--lw-amber)] text-[#120b02] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+						>
+							<Hammer class="w-3.5 h-3.5" />
+							{props.cppBuilding ? "Forging..." : "Build"}
+						</button>
+						<button
+							type="button"
+							title="Clean CMake Artifacts"
+							disabled={props.cppBuilding}
+							onClick={() => void props.onCppClean()}
+							class="px-2 py-1.5 rounded border border-[var(--lw-border)] hover:border-[var(--lw-cinnabar)] text-xs"
+						>
+							<Eraser class="w-3.5 h-3.5" />
+						</button>
+						<button
+							type="button"
+							disabled={props.cppBuilding}
+							onClick={() => void props.onCppTest()}
+							class="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-xs"
+						>
+							<FlaskConical class="w-3.5 h-3.5 text-[var(--lw-jade)]" />
+							CTest
+						</button>
+					</Show>
+					<Show when={props.activeIsCpp}>
+						<button
+							type="button"
+							disabled={props.cppBuilding}
+							onClick={() => void props.onCppRunSingle()}
+							class="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded border border-[var(--lw-jade)]/50 bg-[color-mix(in_srgb,var(--lw-jade)_14%,transparent)] text-[var(--lw-jade)] text-xs font-medium hover:opacity-90 disabled:opacity-50"
+						>
+							<Play class="w-3.5 h-3.5" />
+							Run File
+						</button>
+					</Show>
+				</div>
+
+				<Show when={props.cppInfo && !props.cppInfo.hasClangFormatConfig}>
+					<button
+						type="button"
+						onClick={() => void props.onWriteClangFormat("LLVM")}
+						class="w-full py-1 px-2 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-[11px] text-[var(--lw-muted)] hover:text-[var(--lw-text)] flex items-center justify-center gap-1"
+					>
+						<FileCode2 class="w-3 h-3" />
+						Create .clang-format (LLVM C++23)
+					</button>
+				</Show>
+			</div>
+
+			{/* Scrollable C++ IDE Body */}
+			<div class="flex-1 overflow-y-auto lw-scroll p-2.5 space-y-3">
+				{/* Cross-Workspace Symbol Finder (F12 engine) */}
+				<form onSubmit={handleSymbolSearch} class="space-y-1.5">
+					<div class="text-[10px] uppercase tracking-wider text-[var(--lw-muted)] font-semibold">
+						Workspace Symbol Jump (F12)
+					</div>
+					<div class="flex gap-1">
+						<input
+							type="text"
+							value={symbolQuery()}
+							onInput={(e) => setSymbolQuery(e.currentTarget.value)}
+							placeholder="Find class, struct, fn..."
+							aria-label="Find C++ symbol"
+							class="flex-1 min-w-0 px-2 py-1 text-xs font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)]"
+						/>
+						<button
+							type="submit"
+							class="px-2 py-1 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-xs"
+						>
+							<Search class="w-3.5 h-3.5" />
+						</button>
+					</div>
+					<Show when={symbolResults().length > 0}>
+						<div class="space-y-0.5 max-h-28 overflow-y-auto lw-scroll">
+							<For each={symbolResults()}>
+								{(loc) => (
+									<button
+										type="button"
+										onClick={() => props.onOpenFile(loc.filePath, loc.line, 1)}
+										class="w-full flex items-center justify-between px-2 py-1 rounded hover:bg-[var(--lw-bg-elevated)] text-[11px] font-mono-code"
+									>
+										<span class="truncate text-[var(--lw-jade)]">
+											{loc.name}
+										</span>
+										<span class="text-[var(--lw-muted)] shrink-0 ml-1">
+											{loc.relPath.split("/").pop()}:{loc.line}
+										</span>
+									</button>
+								)}
+							</For>
+						</div>
+					</Show>
+				</form>
+
+				{/* Built Binaries Launcher */}
+				<Show when={(props.cppInfo?.executables.length ?? 0) > 0}>
+					<div class="space-y-1.5">
+						<div class="text-[10px] uppercase tracking-wider text-[var(--lw-muted)] font-semibold">
+							Built Binaries (ConPTY)
+						</div>
+						<input
+							type="text"
+							value={exeArgs()}
+							onInput={(e) => setExeArgs(e.currentTarget.value)}
+							placeholder="CLI arguments (optional)..."
+							aria-label="Executable CLI arguments"
+							class="w-full px-2 py-1 text-[11px] font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)]"
+						/>
+						<div class="space-y-1">
+							<For each={props.cppInfo?.executables ?? []}>
+								{(exe) => (
+									<button
+										type="button"
+										onClick={() =>
+											void props.onRunExecutableInPty(exe, exeArgs())
+										}
+										class="w-full flex items-center justify-between gap-2 px-2 py-1 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] hover:border-[var(--lw-jade)] text-xs font-mono-code"
+									>
+										<span class="truncate">{exe.split(/[/\\]/).pop()}</span>
+										<Play class="w-3 h-3 text-[var(--lw-jade)] shrink-0" />
+									</button>
+								)}
+							</For>
+						</div>
+					</div>
+				</Show>
+
+				{/* Active File Outline */}
+				<Show when={props.activeIsCpp && props.cppOutline}>
+					{(outline) => (
+						<div class="space-y-2">
+							<div class="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-[var(--lw-muted)] font-semibold">
+								<Braces class="w-3 h-3 text-[var(--lw-jade)]" />
+								<span>C++23 Symbols ({outline().symbols.length})</span>
+							</div>
+							<div class="space-y-0.5 max-h-44 overflow-y-auto lw-scroll">
+								<For each={outline().symbols}>
+									{(sym) => (
+										<button
+											type="button"
+											onClick={() =>
+												props.activeFile &&
+												props.onOpenFile(props.activeFile, sym.line, 1)
+											}
+											class="w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded hover:bg-[var(--lw-bg-elevated)] text-left text-xs"
+										>
+											<span class="flex items-center gap-1.5 min-w-0">
+												<span class="text-[9px] uppercase font-mono-code px-1 rounded bg-[var(--lw-bg-void)] border border-[var(--lw-border)] text-[var(--lw-amber)] shrink-0">
+													{sym.kind.slice(0, 3)}
+												</span>
+												<span class="truncate font-mono-code text-[var(--lw-text)]">
+													{sym.name}
+												</span>
+											</span>
+											<span class="text-[10px] text-[var(--lw-muted)] shrink-0">
+												:{sym.line}
+											</span>
+										</button>
+									)}
+								</For>
+							</div>
+
+							<Show when={outline().includes.length > 0}>
+								<div class="text-[10px] uppercase tracking-wider text-[var(--lw-muted)] font-semibold pt-1">
+									#Includes ({outline().includes.length})
+								</div>
+								<div class="space-y-0.5 max-h-28 overflow-y-auto lw-scroll">
+									<For each={outline().includes}>
+										{(inc) => (
+											<button
+												type="button"
+												onClick={() =>
+													props.activeFile &&
+													props.onOpenFile(props.activeFile, inc.line, 1)
+												}
+												class="w-full flex items-center justify-between px-2 py-0.5 rounded hover:bg-[var(--lw-bg-elevated)] text-[11px] font-mono-code text-[var(--lw-muted)]"
+											>
+												<span class="truncate">
+													{inc.system ? `<${inc.header}>` : `"${inc.header}"`}
+												</span>
+												<span>:{inc.line}</span>
+											</button>
+										)}
+									</For>
+								</div>
+							</Show>
+						</div>
+					)}
+				</Show>
+
+				{/* Build / CTest / Single-File Output */}
+				<Show when={props.cppBuildResult}>
+					{(res) => (
+						<div class="space-y-1.5">
+							<div class="flex items-center justify-between text-[11px] font-mono-code">
+								<span
+									class={
+										res().ok
+											? "text-[var(--lw-jade)] font-semibold"
+											: "text-rose-400 font-semibold"
+									}
+								>
+									{res().ok ? "BUILD SUCCEEDED" : `FAILED (exit ${res().exitCode})`}
+								</span>
+								<span class="text-[var(--lw-muted)]">{res().elapsedMs}ms</span>
+							</div>
+							<pre class="max-h-44 overflow-y-auto lw-scroll p-2 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[10.5px] font-mono-code whitespace-pre-wrap break-words text-[var(--lw-text)]">
+								{res().output}
+							</pre>
+						</div>
+					)}
+				</Show>
+			</div>
+		</div>
+	);
+}

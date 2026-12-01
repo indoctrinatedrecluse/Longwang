@@ -1,0 +1,670 @@
+import {
+	Blocks,
+	ChevronDown,
+	ChevronRight,
+	FileCode2,
+	FilePlus2,
+	Flame,
+	Folder,
+	FolderOpen,
+	FolderPlus,
+	GitBranch,
+	History,
+	Palette,
+	Play,
+	RefreshCw,
+	Search,
+	Sparkles,
+	Trash2,
+} from "lucide-solid";
+import { For, Show, createEffect, createSignal } from "solid-js";
+import type {
+	ExtensionLogEntry,
+	LongwangExtensionRecord,
+} from "../../shared/extensionTypes";
+import type {
+	CppBuildResult,
+	CppOutlineResult,
+	CppProjectInfo,
+	CppSymbolLocation,
+	CrdtSnapshotRecord,
+	DirEntry,
+	PieceTableStats,
+	SearchResult,
+	WrenEvalResult,
+	WrenPreset,
+} from "../../shared/rpcSchema";
+import type { LongwangTheme } from "../../shared/themeTypes";
+import CppKilnPanel from "./CppKilnPanel";
+import ExtensionsPanel from "./ExtensionsPanel";
+import ThemesPanel from "./ThemesPanel";
+
+export type SidebarTab =
+	| "explorer"
+	| "cpp"
+	| "search"
+	| "wren"
+	| "crdt"
+	| "extensions"
+	| "themes";
+
+export interface SidebarProps {
+	activeTab: SidebarTab;
+	onSelectTab: (tab: SidebarTab) => void;
+	workspaceRoot: string;
+	activeFile: string | null;
+	activeIsCpp: boolean;
+	pieceStats: PieceTableStats | null;
+	loroMeta: { opCount: number; frontiersCount: number; peerId: string };
+	snapshots: CrdtSnapshotRecord[];
+	wrenPresets: WrenPreset[];
+	cppInfo: CppProjectInfo | null;
+	cppOutline: CppOutlineResult | null;
+	cppBuildResult: CppBuildResult | null;
+	cppBuilding: boolean;
+	extensions: LongwangExtensionRecord[];
+	extensionLogs: ExtensionLogEntry[];
+	userExtDir: string;
+	themes: LongwangTheme[];
+	activeThemeId: string;
+	themesDir: string;
+	onOpenWorkspacePicker: () => void;
+	onOpenFile: (path: string, line?: number, col?: number) => void;
+	onCreateEntry: (parentDir: string, isDir: boolean) => void;
+	onDeleteEntry: (path: string) => Promise<void>;
+	onLoadDir: (dirPath: string) => Promise<DirEntry[]>;
+	onSearchWorkspace: (
+		query: string,
+		caseSensitive: boolean,
+		useRegex: boolean,
+	) => Promise<SearchResult>;
+	onRunWren: (script: string) => Promise<WrenEvalResult>;
+	onCreateSnapshot: (label: string) => Promise<void>;
+	onRestoreSnapshot: (snapshot: CrdtSnapshotRecord) => void;
+	onCppBuild: (
+		config: "Debug" | "Release" | "RelWithDebInfo",
+		target?: string,
+	) => Promise<void>;
+	onCppClean: () => Promise<void>;
+	onCppTest: () => Promise<void>;
+	onCppRunSingle: () => Promise<void>;
+	onCppFormat: () => Promise<void>;
+	onCppSwitchCompanion: () => Promise<void>;
+	onCppScaffold: (projectName: string) => Promise<void>;
+	onWriteClangFormat: (
+		style: "LLVM" | "Google" | "Chromium" | "Microsoft",
+	) => Promise<void>;
+	onSearchCppSymbol: (symbol: string) => Promise<CppSymbolLocation[]>;
+	onRunExecutableInPty: (exePath: string, args: string) => Promise<void>;
+	onToggleExtension: (id: string, enabled: boolean) => Promise<void>;
+	onRunExtension: (id: string) => Promise<{ ok: boolean; output: string }>;
+	onCreateSampleExtension: (name: string) => Promise<void>;
+	onRescanExtensions: () => Promise<void>;
+	onSelectTheme: (theme: LongwangTheme) => void;
+	onPreviewTheme: (theme: LongwangTheme) => void;
+	onSaveCustomTheme: (theme: LongwangTheme) => Promise<void>;
+	onImportTheme: () => Promise<void>;
+}
+
+export default function Sidebar(props: SidebarProps) {
+	const [rootEntries, setRootEntries] = createSignal<DirEntry[]>([]);
+	const [childrenMap, setChildrenMap] = createSignal<Record<string, DirEntry[]>>(
+		{},
+	);
+	const [expandedDirs, setExpandedDirs] = createSignal<Record<string, boolean>>(
+		{},
+	);
+
+	// Search state
+	const [searchQuery, setSearchQuery] = createSignal("");
+	const [caseSensitive, setCaseSensitive] = createSignal(false);
+	const [useRegex, setUseRegex] = createSignal(false);
+	const [searchResult, setSearchResult] = createSignal<SearchResult | null>(
+		null,
+	);
+	const [searching, setSearching] = createSignal(false);
+
+	// Wren state
+	const [wrenScript, setWrenScript] = createSignal("");
+	const [wrenResult, setWrenResult] = createSignal<WrenEvalResult | null>(null);
+	const [wrenRunning, setWrenRunning] = createSignal(false);
+
+	// CRDT snapshot label
+	const [snapshotLabel, setSnapshotLabel] = createSignal("");
+
+	async function refreshTree() {
+		if (!props.workspaceRoot) return;
+		const entries = await props.onLoadDir(props.workspaceRoot);
+		setRootEntries(entries);
+		setChildrenMap({});
+		setExpandedDirs({});
+	}
+
+	createEffect(() => {
+		const root = props.workspaceRoot;
+		if (root) {
+			void refreshTree();
+		}
+	});
+
+	createEffect(() => {
+		const presets = props.wrenPresets;
+		if (presets.length > 0 && !wrenScript()) {
+			setWrenScript(presets[0].script);
+		}
+	});
+
+	async function toggleDir(entry: DirEntry) {
+		const currentlyOpen = !!expandedDirs()[entry.path];
+		if (currentlyOpen) {
+			setExpandedDirs((prev) => ({ ...prev, [entry.path]: false }));
+			return;
+		}
+		if (!childrenMap()[entry.path]) {
+			const sub = await props.onLoadDir(entry.path);
+			setChildrenMap((prev) => ({ ...prev, [entry.path]: sub }));
+		}
+		setExpandedDirs((prev) => ({ ...prev, [entry.path]: true }));
+	}
+
+	async function handleSearchSubmit(e: Event) {
+		e.preventDefault();
+		if (!searchQuery().trim()) return;
+		setSearching(true);
+		try {
+			const res = await props.onSearchWorkspace(
+				searchQuery(),
+				caseSensitive(),
+				useRegex(),
+			);
+			setSearchResult(res);
+		} finally {
+			setSearching(false);
+		}
+	}
+
+	async function handleRunWren() {
+		setWrenRunning(true);
+		try {
+			const res = await props.onRunWren(wrenScript());
+			setWrenResult(res);
+		} finally {
+			setWrenRunning(false);
+		}
+	}
+
+	async function handleSnapshotSubmit(e: Event) {
+		e.preventDefault();
+		const label =
+			snapshotLabel().trim() || `Pearl ${new Date().toLocaleTimeString()}`;
+		await props.onCreateSnapshot(label);
+		setSnapshotLabel("");
+	}
+
+	function renderTreeEntries(entries: DirEntry[], depth: number) {
+		return (
+			<For each={entries}>
+				{(entry) => {
+					const isOpen = () => !!expandedDirs()[entry.path];
+					const isActive = () => props.activeFile === entry.path;
+					return (
+						<div>
+							<div class="group flex items-center pr-1">
+								<button
+									type="button"
+									onClick={() =>
+										entry.isDir
+											? void toggleDir(entry)
+											: props.onOpenFile(entry.path)
+									}
+									style={{ "padding-left": `${depth * 14 + 8}px` }}
+									class={`flex-1 min-w-0 flex items-center gap-1.5 py-1 pr-1 text-left text-xs truncate transition-colors rounded ${
+										isActive()
+											? "bg-[color-mix(in_srgb,var(--lw-jade)_18%,transparent)] text-[var(--lw-jade)] font-medium"
+											: "text-[var(--lw-text)] hover:bg-[var(--lw-bg-elevated)]"
+									}`}
+									title={entry.path}
+								>
+									<Show
+										when={entry.isDir}
+										fallback={
+											<FileCode2 class="w-3.5 h-3.5 shrink-0 text-[var(--lw-muted)]" />
+										}
+									>
+										{isOpen() ? (
+											<ChevronDown class="w-3.5 h-3.5 shrink-0 text-[var(--lw-muted)]" />
+										) : (
+											<ChevronRight class="w-3.5 h-3.5 shrink-0 text-[var(--lw-muted)]" />
+										)}
+										{isOpen() ? (
+											<FolderOpen class="w-3.5 h-3.5 shrink-0 text-[var(--lw-amber)]" />
+										) : (
+											<Folder class="w-3.5 h-3.5 shrink-0 text-[var(--lw-amber)]" />
+										)}
+									</Show>
+									<span class="truncate">{entry.name}</span>
+								</button>
+								<button
+									type="button"
+									title={`Delete ${entry.name}`}
+									aria-label={`Delete ${entry.name}`}
+									onClick={() => void props.onDeleteEntry(entry.path)}
+									class="p-0.5 rounded opacity-0 group-hover:opacity-70 hover:!opacity-100 hover:text-[var(--lw-cinnabar)]"
+								>
+									<Trash2 class="w-3 h-3" />
+								</button>
+							</div>
+							<Show when={entry.isDir && isOpen() && childrenMap()[entry.path]}>
+								{renderTreeEntries(childrenMap()[entry.path], depth + 1)}
+							</Show>
+						</div>
+					);
+				}}
+			</For>
+		);
+	}
+
+	const navItems: Array<{ id: SidebarTab; label: string; icon: any }> = [
+		{ id: "explorer", label: "Palace Explorer (檔案)", icon: FolderOpen },
+		{ id: "cpp", label: "Dragon Kiln C/C++23 IDE (龍窯)", icon: Flame },
+		{ id: "search", label: "C++23 Sea Search (尋龍)", icon: Search },
+		{ id: "wren", label: "Wren Oracles (神文)", icon: Sparkles },
+		{ id: "crdt", label: "Night-Pearl CRDT & Piece Table (明珠)", icon: History },
+		{ id: "extensions", label: "Extension Packs & DLLs (.lwext)", icon: Blocks },
+		{ id: "themes", label: "Theme Studio (.lwtheme)", icon: Palette },
+	];
+
+	const workspaceName = () => {
+		const parts = props.workspaceRoot.split(/[/\\]/).filter(Boolean);
+		return parts[parts.length - 1] ?? props.workspaceRoot;
+	};
+
+	return (
+		<aside class="flex h-full shrink-0 border-r border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass">
+			<nav
+				aria-label="Workbench panels"
+				class="w-11 flex flex-col items-center py-2 gap-1.5 border-r border-[var(--lw-border)] bg-[var(--lw-bg-void)]"
+			>
+				<For each={navItems}>
+					{(item) => {
+						const Icon = item.icon;
+						const active = () => props.activeTab === item.id;
+						return (
+							<button
+								type="button"
+								title={item.label}
+								aria-label={item.label}
+								aria-pressed={active()}
+								onClick={() => props.onSelectTab(item.id)}
+								class={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
+									active()
+										? item.id === "cpp"
+											? "bg-[color-mix(in_srgb,var(--lw-amber)_20%,transparent)] text-[var(--lw-amber)] border border-[color-mix(in_srgb,var(--lw-amber)_45%,transparent)]"
+											: "bg-[color-mix(in_srgb,var(--lw-jade)_18%,transparent)] text-[var(--lw-jade)] border border-[color-mix(in_srgb,var(--lw-jade)_40%,transparent)]"
+										: "text-[var(--lw-muted)] hover:text-[var(--lw-text)] hover:bg-[var(--lw-bg-elevated)]"
+								}`}
+							>
+								<Icon class="w-4 h-4" />
+							</button>
+						);
+					}}
+				</For>
+			</nav>
+
+			<div class="w-76 flex flex-col min-w-0 h-full">
+				<Show when={props.activeTab === "explorer"}>
+					<div class="px-3 py-2 border-b border-[var(--lw-border)] flex items-center justify-between gap-2">
+						<div class="min-w-0">
+							<div class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
+								East Sea Workspace
+							</div>
+							<div class="text-xs font-semibold truncate" title={props.workspaceRoot}>
+								{workspaceName()}
+							</div>
+						</div>
+						<div class="flex items-center gap-1 shrink-0">
+							<button
+								type="button"
+								title="New File"
+								aria-label="New File"
+								onClick={() => props.onCreateEntry(props.workspaceRoot, false)}
+								class="p-1 rounded hover:bg-[var(--lw-bg-elevated)] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+							>
+								<FilePlus2 class="w-3.5 h-3.5" />
+							</button>
+							<button
+								type="button"
+								title="New Folder"
+								aria-label="New Folder"
+								onClick={() => props.onCreateEntry(props.workspaceRoot, true)}
+								class="p-1 rounded hover:bg-[var(--lw-bg-elevated)] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+							>
+								<FolderPlus class="w-3.5 h-3.5" />
+							</button>
+							<button
+								type="button"
+								title="Refresh Tree"
+								aria-label="Refresh Tree"
+								onClick={() => void refreshTree()}
+								class="p-1 rounded hover:bg-[var(--lw-bg-elevated)] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+							>
+								<RefreshCw class="w-3.5 h-3.5" />
+							</button>
+							<button
+								type="button"
+								title="Open Folder"
+								onClick={props.onOpenWorkspacePicker}
+								class="px-2 py-0.5 text-[11px] rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-[var(--lw-text)]"
+							>
+								Open
+							</button>
+						</div>
+					</div>
+					<div class="flex-1 overflow-y-auto lw-scroll py-1.5 px-1">
+						{renderTreeEntries(rootEntries(), 0)}
+					</div>
+				</Show>
+
+				<Show when={props.activeTab === "cpp"}>
+					<CppKilnPanel
+						activeFile={props.activeFile}
+						activeIsCpp={props.activeIsCpp}
+						cppInfo={props.cppInfo}
+						cppOutline={props.cppOutline}
+						cppBuildResult={props.cppBuildResult}
+						cppBuilding={props.cppBuilding}
+						onOpenFile={props.onOpenFile}
+						onCppBuild={props.onCppBuild}
+						onCppClean={props.onCppClean}
+						onCppTest={props.onCppTest}
+						onCppRunSingle={props.onCppRunSingle}
+						onCppFormat={props.onCppFormat}
+						onCppSwitchCompanion={props.onCppSwitchCompanion}
+						onCppScaffold={props.onCppScaffold}
+						onWriteClangFormat={props.onWriteClangFormat}
+						onSearchCppSymbol={props.onSearchCppSymbol}
+						onRunExecutableInPty={props.onRunExecutableInPty}
+					/>
+				</Show>
+
+				<Show when={props.activeTab === "search"}>
+					<div class="p-3 border-b border-[var(--lw-border)] space-y-2">
+						<div class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
+							C++23 Multi-Threaded Search
+						</div>
+						<form onSubmit={handleSearchSubmit} class="space-y-2">
+							<input
+								type="search"
+								value={searchQuery()}
+								onInput={(e) => setSearchQuery(e.currentTarget.value)}
+								placeholder="Search across workspace..."
+								aria-label="Search workspace"
+								class="w-full px-2.5 py-1.5 text-xs rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)] focus:outline-none focus:border-[var(--lw-jade)]"
+							/>
+							<div class="flex items-center justify-between gap-2">
+								<div class="flex items-center gap-1.5">
+									<button
+										type="button"
+										onClick={() => setCaseSensitive((v) => !v)}
+										class={`px-1.5 py-0.5 text-[11px] font-mono-code rounded border ${
+											caseSensitive()
+												? "border-[var(--lw-jade)] text-[var(--lw-jade)] bg-[color-mix(in_srgb,var(--lw-jade)_15%,transparent)]"
+												: "border-[var(--lw-border)] text-[var(--lw-muted)]"
+										}`}
+										title="Match Case"
+									>
+										Aa
+									</button>
+									<button
+										type="button"
+										onClick={() => setUseRegex((v) => !v)}
+										class={`px-1.5 py-0.5 text-[11px] font-mono-code rounded border ${
+											useRegex()
+												? "border-[var(--lw-jade)] text-[var(--lw-jade)] bg-[color-mix(in_srgb,var(--lw-jade)_15%,transparent)]"
+												: "border-[var(--lw-border)] text-[var(--lw-muted)]"
+										}`}
+										title="ECMAScript Regex"
+									>
+										.*
+									</button>
+								</div>
+								<button
+									type="submit"
+									disabled={searching()}
+									class="px-2.5 py-1 text-xs font-medium rounded bg-[var(--lw-jade)] text-[#041014] hover:opacity-90 disabled:opacity-50"
+								>
+									{searching() ? "Scanning..." : "Search"}
+								</button>
+							</div>
+						</form>
+					</div>
+					<div class="flex-1 overflow-y-auto lw-scroll p-2 space-y-1">
+						<Show when={searchResult()}>
+							{(res) => (
+								<>
+									<div class="text-[11px] text-[var(--lw-muted)] px-1 pb-1 border-b border-[var(--lw-border)]">
+										{res().matchesTotal} matches across {res().filesScanned} files in{" "}
+										<span class="text-[var(--lw-jade)] font-mono-code">
+											{res().elapsedMs}ms
+										</span>
+									</div>
+									<Show when={res().error}>
+										<div class="p-2 text-xs text-rose-400 font-mono-code">
+											{res().error}
+										</div>
+									</Show>
+									<For each={res().matches}>
+										{(m) => (
+											<button
+												type="button"
+												onClick={() =>
+													props.onOpenFile(
+														`${props.workspaceRoot}/${m.path}`.replace(/\//g, "\\"),
+														m.line,
+														m.col,
+													)
+												}
+												class="w-full text-left p-1.5 rounded hover:bg-[var(--lw-bg-elevated)] transition-colors"
+											>
+												<div class="flex items-center justify-between text-[11px] font-medium text-[var(--lw-jade)] truncate">
+													<span class="truncate">{m.path}</span>
+													<span class="text-[var(--lw-muted)] shrink-0 ml-1">
+														:{m.line}
+													</span>
+												</div>
+												<div class="text-[11px] font-mono-code text-[var(--lw-muted)] truncate">
+													{m.preview}
+												</div>
+											</button>
+										)}
+									</For>
+								</>
+							)}
+						</Show>
+					</div>
+				</Show>
+
+				<Show when={props.activeTab === "wren"}>
+					<div class="p-3 border-b border-[var(--lw-border)] space-y-2">
+						<div class="flex items-center justify-between">
+							<span class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
+								Wren Oracles · VM 0.4.0
+							</span>
+							<button
+								type="button"
+								disabled={wrenRunning()}
+								onClick={() => void handleRunWren()}
+								class="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[var(--lw-jade)] text-[#041014] hover:opacity-90 disabled:opacity-50"
+							>
+								<Play class="w-3 h-3" />
+								{wrenRunning() ? "Running" : "Invoke"}
+							</button>
+						</div>
+						<select
+							aria-label="Wren macro preset"
+							onChange={(e) => {
+								const chosen = props.wrenPresets.find(
+									(p) => p.id === e.currentTarget.value,
+								);
+								if (chosen) setWrenScript(chosen.script);
+							}}
+							class="w-full px-2 py-1 text-xs rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+						>
+							<For each={props.wrenPresets}>
+								{(p) => <option value={p.id}>{p.name}</option>}
+							</For>
+						</select>
+					</div>
+					<div class="flex-1 flex flex-col p-2.5 gap-2 min-h-0">
+						<textarea
+							value={wrenScript()}
+							onInput={(e) => setWrenScript(e.currentTarget.value)}
+							spellcheck={false}
+							aria-label="Wren script source"
+							class="flex-1 min-h-36 w-full p-2 text-xs font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)] resize-none focus:outline-none focus:border-[var(--lw-jade)]"
+						/>
+						<div class="text-[10px] text-[var(--lw-muted)]">
+							API: <code>Editor.text</code>, <code>Editor.lines</code>,{" "}
+							<code>Editor.replaceAll(a, b)</code>, <code>Editor.setText(s)</code>
+						</div>
+						<Show when={wrenResult()}>
+							{(res) => (
+								<div class="max-h-36 overflow-y-auto lw-scroll p-2 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[11px] font-mono-code whitespace-pre-wrap">
+									<Show when={res().ok} fallback={<span class="text-rose-400">{res().error}</span>}>
+										<div class="text-[var(--lw-jade)]">
+											{res().output || "(no stdout)"}
+										</div>
+										<Show when={res().hasTransform}>
+											<div class="mt-1 text-[var(--lw-amber)]">
+												Buffer transformed & synced to CodeMirror + Piece Table + Loro.
+											</div>
+										</Show>
+									</Show>
+								</div>
+							)}
+						</Show>
+					</div>
+				</Show>
+
+				<Show when={props.activeTab === "crdt"}>
+					<div class="p-3 border-b border-[var(--lw-border)] space-y-2.5">
+						<div class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
+							Native Piece Table (C++23)
+						</div>
+						<Show
+							when={props.pieceStats}
+							fallback={
+								<div class="text-xs text-[var(--lw-muted)]">
+									Open a file to inspect native Piece Table spans.
+								</div>
+							}
+						>
+							{(st) => (
+								<div class="grid grid-cols-2 gap-1.5 text-[11px] font-mono-code">
+									<div class="p-1.5 rounded bg-[var(--lw-bg-void)] border border-[var(--lw-border)]">
+										<div class="text-[var(--lw-muted)] text-[10px]">Pieces</div>
+										<div class="text-[var(--lw-jade)] font-semibold">{st().pieces}</div>
+									</div>
+									<div class="p-1.5 rounded bg-[var(--lw-bg-void)] border border-[var(--lw-border)]">
+										<div class="text-[var(--lw-muted)] text-[10px]">Lines</div>
+										<div class="font-semibold">{st().lines}</div>
+									</div>
+									<div class="p-1.5 rounded bg-[var(--lw-bg-void)] border border-[var(--lw-border)]">
+										<div class="text-[var(--lw-muted)] text-[10px]">Orig Buf</div>
+										<div>{st().originalBytes} B</div>
+									</div>
+									<div class="p-1.5 rounded bg-[var(--lw-bg-void)] border border-[var(--lw-border)]">
+										<div class="text-[var(--lw-muted)] text-[10px]">Add Buf</div>
+										<div class="text-[var(--lw-amber)]">{st().addBytes} B</div>
+									</div>
+								</div>
+							)}
+						</Show>
+
+						<div class="pt-1 border-t border-[var(--lw-border)]">
+							<div class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold mb-1">
+								Night-Pearl Loro CRDT Chronicle
+							</div>
+							<div class="flex items-center justify-between text-[11px] font-mono-code text-[var(--lw-muted)] mb-2">
+								<span>Peer {props.loroMeta.peerId}</span>
+								<span>{props.loroMeta.opCount} ops</span>
+							</div>
+							<form onSubmit={handleSnapshotSubmit} class="flex gap-1.5">
+								<input
+									type="text"
+									value={snapshotLabel()}
+									onInput={(e) => setSnapshotLabel(e.currentTarget.value)}
+									placeholder="Pearl label..."
+									aria-label="CRDT checkpoint label"
+									disabled={!props.activeFile}
+									class="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+								/>
+								<button
+									type="submit"
+									disabled={!props.activeFile}
+									class="px-2 py-1 text-xs rounded bg-[var(--lw-jade)] text-[#041014] font-medium disabled:opacity-40"
+								>
+									Save
+								</button>
+							</form>
+						</div>
+					</div>
+					<div class="flex-1 overflow-y-auto lw-scroll p-2 space-y-1.5">
+						<For each={props.snapshots}>
+							{(snap) => (
+								<div class="p-2 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] flex items-center justify-between gap-2">
+									<div class="min-w-0">
+										<div class="flex items-center gap-1 text-xs font-medium truncate">
+											<GitBranch class="w-3 h-3 text-[var(--lw-jade)] shrink-0" />
+											<span class="truncate">{snap.label}</span>
+										</div>
+										<div class="text-[10px] text-[var(--lw-muted)] font-mono-code">
+											{new Date(snap.createdAt).toLocaleTimeString()} ·{" "}
+											{snap.bytesLength} B
+										</div>
+									</div>
+									<button
+										type="button"
+										onClick={() => props.onRestoreSnapshot(snap)}
+										class="px-2 py-0.5 text-[11px] rounded border border-[var(--lw-border)] hover:border-[var(--lw-amber)] hover:text-[var(--lw-amber)] shrink-0"
+									>
+										Restore
+									</button>
+								</div>
+							)}
+						</For>
+						<Show when={props.snapshots.length === 0}>
+							<div class="text-xs text-[var(--lw-muted)] p-2">
+								No Loro CRDT checkpoints saved for this file yet.
+							</div>
+						</Show>
+					</div>
+				</Show>
+
+				<Show when={props.activeTab === "extensions"}>
+					<ExtensionsPanel
+						extensions={props.extensions}
+						logs={props.extensionLogs}
+						userExtDir={props.userExtDir}
+						onToggle={props.onToggleExtension}
+						onRun={props.onRunExtension}
+						onCreateSample={props.onCreateSampleExtension}
+						onRescan={props.onRescanExtensions}
+					/>
+				</Show>
+
+				<Show when={props.activeTab === "themes"}>
+					<ThemesPanel
+						themes={props.themes}
+						activeThemeId={props.activeThemeId}
+						themesDir={props.themesDir}
+						onSelectTheme={props.onSelectTheme}
+						onPreviewTheme={props.onPreviewTheme}
+						onSaveCustomTheme={props.onSaveCustomTheme}
+						onImportTheme={props.onImportTheme}
+					/>
+				</Show>
+			</div>
+		</aside>
+	);
+}

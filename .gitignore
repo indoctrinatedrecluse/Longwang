@@ -1,0 +1,10 @@
+.hutch/
+.cottontail-tmp/
+.longwang/
+node_modules/
+build/
+dist/
+artifacts/
+native/build/
+*.longwang.exe
+*.tsbuildinfo

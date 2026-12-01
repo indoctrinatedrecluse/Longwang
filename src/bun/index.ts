@@ -1,0 +1,679 @@
+import {
+	BrowserWindow,
+	Updater,
+	Utils,
+	defineElectrobunRPC,
+} from "electrobun/main";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { extractChangelogForVersion } from "../../scripts/extract-changelog";
+import type { DirEntry, LongwangRPCSchema } from "../shared/rpcSchema";
+import {
+	APP_VERSION,
+	checkForUpdates,
+	downloadAndOpenUpdate,
+	openReleaseUrl,
+} from "./updater";
+import {
+	buildCppWorkspace,
+	cleanCppWorkspace,
+	compileAndRunSingleCpp,
+	findCompanionHeaderOrSource,
+	findCppSymbolLocations,
+	formatCppSource,
+	groupCppDiagnosticsByFile,
+	inspectCppWorkspace,
+	runCppCTests,
+	scaffoldCpp23Project,
+	writeClangFormatConfig,
+} from "./cppIde";
+import { ExtensionManager } from "./extensionManager";
+import { LspManager } from "./lspClient";
+import {
+	NativeConPty,
+	NativePieceTable,
+	evalWren,
+	getCoreVersion,
+	getCppOutline,
+	listWorkspaceFiles,
+	searchWorkspace,
+} from "./nativeCore";
+import { SqliteStore } from "./sqliteStore";
+import { ThemeManager } from "./themeManager";
+
+const DEV_SERVER_PORT = 5173;
+const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
+
+const store = new SqliteStore();
+const extensionManager = new ExtensionManager(store);
+const themeManager = new ThemeManager(store);
+const pieceTables = new Map<string, NativePieceTable>();
+const ptySessions = new Map<number, NativeConPty>();
+let nextPtyId = 1;
+
+let workspaceRoot = store.getSession("workspaceRoot");
+if (!workspaceRoot || !existsSync(workspaceRoot)) {
+	workspaceRoot = process.cwd();
+	store.recordWorkspace(workspaceRoot);
+}
+extensionManager.scanAll(workspaceRoot);
+
+const lspManager = new LspManager((filePath, diagnostics) => {
+	try {
+		rpc.send.lspDiagnostics({ filePath, diagnostics });
+	} catch {
+		// Webview may not be ready yet
+	}
+});
+
+let mainWindow: BrowserWindow<any> | null = null;
+
+const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
+	handlers: {
+		requests: {
+			getStartupState: () => {
+				const tabs = store.getOpenTabs();
+				return {
+					workspaceRoot: workspaceRoot!,
+					coreVersion: getCoreVersion(),
+					recentWorkspaces: store.getRecentWorkspaces(),
+					openFiles: tabs.openFiles.filter((f) => existsSync(f)),
+					activeFile:
+						tabs.activeFile && existsSync(tabs.activeFile)
+							? tabs.activeFile
+							: null,
+					wrenPresets: store.listWrenPresets(),
+				};
+			},
+
+			pickWorkspaceFolder: async () => {
+				const selected = await Utils.openFileDialog({
+					startingFolder: workspaceRoot ?? process.cwd(),
+					canChooseFiles: false,
+					canChooseDirectory: true,
+					allowsMultipleSelection: false,
+				});
+				if (!selected.length) return { workspaceRoot: null };
+				workspaceRoot = selected[0];
+				store.recordWorkspace(workspaceRoot);
+				return { workspaceRoot };
+			},
+
+			pickOpenFile: async () => {
+				const selected = await Utils.openFileDialog({
+					startingFolder: workspaceRoot ?? process.cwd(),
+					canChooseFiles: true,
+					canChooseDirectory: false,
+					allowsMultipleSelection: true,
+				});
+				return { paths: selected };
+			},
+
+			setWorkspaceRoot: ({ root }) => {
+				if (existsSync(root)) {
+					workspaceRoot = root;
+					store.recordWorkspace(root);
+				}
+				return { workspaceRoot: workspaceRoot! };
+			},
+
+			listWorkspaceFiles: ({ root, maxFiles }) => {
+				return { files: listWorkspaceFiles(root, maxFiles ?? 5000) };
+			},
+
+			listDir: ({ dirPath }) => {
+				const ignored = new Set([
+					".git",
+					"node_modules",
+					".hutch",
+					".cottontail-tmp",
+					"__pycache__",
+					".vs",
+				]);
+				try {
+					const items = readdirSync(dirPath, { withFileTypes: true });
+					const entries: DirEntry[] = [];
+					for (const item of items) {
+						if (ignored.has(item.name)) continue;
+						const full = join(dirPath, item.name);
+						let isDir = item.isDirectory();
+						if (!isDir && item.isSymbolicLink()) {
+							try {
+								isDir = statSync(full).isDirectory();
+							} catch {
+								isDir = false;
+							}
+						}
+						entries.push({ name: item.name, path: full, isDir });
+					}
+					entries.sort((a, b) => {
+						if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+						return a.name.localeCompare(b.name, undefined, {
+							sensitivity: "base",
+						});
+					});
+					return { entries };
+				} catch {
+					return { entries: [] };
+				}
+			},
+
+			openFile: ({ path }) => {
+				try {
+					const prev = pieceTables.get(path);
+					if (prev) {
+						prev.destroy();
+						pieceTables.delete(path);
+					}
+					const pt = NativePieceTable.fromFile(path);
+					pieceTables.set(path, pt);
+					return {
+						ok: true,
+						path,
+						text: pt.getAllText(),
+						stats: pt.stats(),
+					};
+				} catch (err) {
+					return {
+						ok: false,
+						path,
+						text: "",
+						stats: {
+							length: 0,
+							lines: 1,
+							pieces: 0,
+							originalBytes: 0,
+							addBytes: 0,
+						},
+						error: err instanceof Error ? err.message : String(err),
+					};
+				}
+			},
+
+			applyBufferEdit: ({ path, pos, deleteLen, insertText, fullText }) => {
+				try {
+					let pt = pieceTables.get(path);
+					if (!pt) {
+						pt = existsSync(path)
+							? NativePieceTable.fromFile(path)
+							: NativePieceTable.fromText(fullText ?? "");
+						pieceTables.set(path, pt);
+						return { ok: true, stats: pt.stats() };
+					}
+
+					let applied = true;
+					if (deleteLen > 0) {
+						applied = pt.erase(pos, deleteLen) && applied;
+					}
+					if (insertText.length > 0) {
+						applied = pt.insert(pos, insertText) && applied;
+					}
+					if (!applied && fullText !== undefined) {
+						pt.destroy();
+						pt = NativePieceTable.fromText(fullText);
+						pieceTables.set(path, pt);
+					}
+					return { ok: true, stats: pt.stats() };
+				} catch {
+					if (fullText !== undefined) {
+						const prev = pieceTables.get(path);
+						prev?.destroy();
+						const pt = NativePieceTable.fromText(fullText);
+						pieceTables.set(path, pt);
+						return { ok: true, stats: pt.stats() };
+					}
+					return {
+						ok: false,
+						stats: {
+							length: 0,
+							lines: 1,
+							pieces: 0,
+							originalBytes: 0,
+							addBytes: 0,
+						},
+					};
+				}
+			},
+
+			saveFile: ({ path, fullText }) => {
+				try {
+					const prev = pieceTables.get(path);
+					prev?.destroy();
+					const pt = NativePieceTable.fromText(fullText);
+					pieceTables.set(path, pt);
+					const saved = pt.saveFile(path);
+					if (!saved) {
+						writeFileSync(path, fullText, "utf8");
+					}
+					return { ok: true, stats: pt.stats() };
+				} catch (err) {
+					return {
+						ok: false,
+						stats: {
+							length: 0,
+							lines: 1,
+							pieces: 0,
+							originalBytes: 0,
+							addBytes: 0,
+						},
+						error: err instanceof Error ? err.message : String(err),
+					};
+				}
+			},
+
+			createEntry: ({ parentDir, name, isDir }) => {
+				const cleanName = basename(name.trim());
+				if (!cleanName || cleanName === "." || cleanName === "..") {
+					return { ok: false, path: "", error: "Invalid entry name" };
+				}
+				const target = resolve(parentDir, cleanName);
+				try {
+					if (isDir) {
+						mkdirSync(target, { recursive: true });
+					} else {
+						mkdirSync(parentDir, { recursive: true });
+						if (!existsSync(target)) {
+							writeFileSync(target, "", "utf8");
+						}
+					}
+					return { ok: true, path: target };
+				} catch (err) {
+					return {
+						ok: false,
+						path: target,
+						error: err instanceof Error ? err.message : String(err),
+					};
+				}
+			},
+
+			searchWorkspace: ({ root, query, caseSensitive, useRegex }) => {
+				return searchWorkspace(root, query, caseSensitive, useRegex, 400);
+			},
+
+			evalWren: ({ script, bufferText }) => {
+				return evalWren(script, bufferText);
+			},
+
+			saveWrenPreset: (preset) => {
+				const presets = store.saveWrenPreset(preset);
+				return { ok: true, presets };
+			},
+
+			saveCrdtSnapshot: ({ filePath, label, snapshotBase64 }) => {
+				const snapshots = store.saveCrdtSnapshot(
+					filePath,
+					label,
+					snapshotBase64,
+				);
+				return { ok: true, snapshots };
+			},
+
+			listCrdtSnapshots: ({ filePath }) => {
+				return { snapshots: store.listCrdtSnapshots(filePath) };
+			},
+
+			saveSessionTabs: ({ openFiles, activeFile }) => {
+				store.saveOpenTabs(openFiles, activeFile);
+				return { ok: true };
+			},
+
+			ptySpawn: ({ cwd, cols, rows, shellCmd }) => {
+				try {
+					const term = NativeConPty.spawn(
+						cwd || workspaceRoot || process.cwd(),
+						cols,
+						rows,
+						shellCmd || "powershell.exe -NoLogo",
+					);
+					const ptyId = nextPtyId++;
+					ptySessions.set(ptyId, term);
+					return { ok: true, ptyId };
+				} catch (err) {
+					return {
+						ok: false,
+						ptyId: 0,
+						error: err instanceof Error ? err.message : String(err),
+					};
+				}
+			},
+
+			ptyWrite: ({ ptyId, data }) => {
+				const term = ptySessions.get(ptyId);
+				if (!term) return { ok: false };
+				return { ok: term.write(data) };
+			},
+
+			ptyResize: ({ ptyId, cols, rows }) => {
+				const term = ptySessions.get(ptyId);
+				if (!term) return { ok: false };
+				return { ok: term.resize(cols, rows) };
+			},
+
+			ptyClose: ({ ptyId }) => {
+				const term = ptySessions.get(ptyId);
+				if (!term) return { ok: false };
+				term.destroy();
+				ptySessions.delete(ptyId);
+				return { ok: true };
+			},
+
+			lspStart: ({ languageId, rootPath }) => {
+				return lspManager.startServer(languageId, rootPath);
+			},
+
+			lspSyncDocument: async ({
+				languageId,
+				filePath,
+				text,
+				version,
+				isOpen,
+			}) => {
+				const ok = await lspManager.syncDocument(
+					languageId,
+					filePath,
+					text,
+					version,
+					isOpen,
+				);
+				return { ok };
+			},
+
+			lspCompletion: async ({ languageId, filePath, line, character }) => {
+				const items = await lspManager.completion(
+					languageId,
+					filePath,
+					line,
+					character,
+				);
+				return { items };
+			},
+
+			lspHover: async ({ languageId, filePath, line, character }) => {
+				const markdown = await lspManager.hover(
+					languageId,
+					filePath,
+					line,
+					character,
+				);
+				return { markdown };
+			},
+
+			cppInspect: ({ rootPath }) => {
+				return inspectCppWorkspace(rootPath);
+			},
+
+			cppOutline: ({ source }) => {
+				return getCppOutline(source);
+			},
+
+			cppBuild: async ({ rootPath, config, target }) => {
+				const res = await buildCppWorkspace(rootPath, config, target);
+				const grouped = groupCppDiagnosticsByFile(res.diagnostics);
+				for (const [fp, diagnostics] of Object.entries(grouped)) {
+					try {
+						rpc.send.lspDiagnostics({ filePath: fp, diagnostics });
+					} catch {}
+				}
+				return res;
+			},
+
+			cppTest: ({ rootPath }) => {
+				return runCppCTests(rootPath);
+			},
+
+			cppRunSingle: async ({ filePath }) => {
+				const res = await compileAndRunSingleCpp(filePath);
+				const grouped = groupCppDiagnosticsByFile(res.diagnostics);
+				for (const [fp, diagnostics] of Object.entries(grouped)) {
+					try {
+						rpc.send.lspDiagnostics({ filePath: fp, diagnostics });
+					} catch {}
+				}
+				return res;
+			},
+
+			cppFormat: ({ filePath, source, rootPath }) => {
+				return formatCppSource(filePath, source, rootPath);
+			},
+
+			cppSwitchCompanion: ({ filePath, rootPath }) => {
+				return {
+					companionPath: findCompanionHeaderOrSource(filePath, rootPath),
+				};
+			},
+
+			cppClean: ({ rootPath }) => {
+				return cleanCppWorkspace(rootPath);
+			},
+
+			cppScaffold: ({ rootPath, projectName }) => {
+				return scaffoldCpp23Project(rootPath, projectName);
+			},
+
+			cppWriteClangFormat: ({ rootPath, style }) => {
+				return writeClangFormatConfig(rootPath, style);
+			},
+
+			cppFindSymbol: ({ rootPath, symbolName }) => {
+				return { locations: findCppSymbolLocations(rootPath, symbolName) };
+			},
+
+			deleteEntry: ({ path }) => {
+				try {
+					const pt = pieceTables.get(path);
+					pt?.destroy();
+					pieceTables.delete(path);
+					rmSync(path, { recursive: true, force: true });
+					return { ok: true };
+				} catch (err) {
+					return {
+						ok: false,
+						error: err instanceof Error ? err.message : String(err),
+					};
+				}
+			},
+
+			renameEntry: ({ oldPath, newName }) => {
+				try {
+					const clean = basename(newName.trim());
+					if (!clean) return { ok: false, newPath: oldPath, error: "Invalid name" };
+					const newPath = join(dirname(oldPath), clean);
+					renameSync(oldPath, newPath);
+					const pt = pieceTables.get(oldPath);
+					if (pt) {
+						pieceTables.delete(oldPath);
+						pieceTables.set(newPath, pt);
+					}
+					return { ok: true, newPath };
+				} catch (err) {
+					return {
+						ok: false,
+						newPath: oldPath,
+						error: err instanceof Error ? err.message : String(err),
+					};
+				}
+			},
+
+			extList: ({ rootPath }) => {
+				if (rootPath) {
+					extensionManager.scanAll(rootPath);
+				}
+				return extensionManager.getListAndLogs();
+			},
+
+			extToggle: ({ id, enabled }) => {
+				return extensionManager.setEnabled(id, enabled);
+			},
+
+			extRun: ({ id, bufferText, commandId }) => {
+				return extensionManager.runExtension(id, bufferText, commandId);
+			},
+
+			extCreateSample: ({ name }) => {
+				return extensionManager.createSampleLwextPack(name);
+			},
+
+			themeList: ({ rootPath }) => {
+				return themeManager.listThemes(rootPath ?? workspaceRoot ?? undefined);
+			},
+
+			themeSetActive: ({ themeId }) => {
+				themeManager.setActiveTheme(themeId);
+				return { ok: true };
+			},
+
+			themeSaveCustom: ({ theme, rootPath }) => {
+				return themeManager.saveCustomTheme(theme, rootPath ?? workspaceRoot ?? undefined);
+			},
+
+			themeImportPicker: async ({ rootPath }) => {
+				const selected = await Utils.openFileDialog({
+					startingFolder: workspaceRoot ?? process.cwd(),
+					allowedFileTypes: "lwtheme,json",
+					canChooseFiles: true,
+					canChooseDirectory: false,
+					allowsMultipleSelection: false,
+				});
+				if (!selected.length) {
+					return {
+						ok: false,
+						...themeManager.listThemes(rootPath ?? workspaceRoot ?? undefined),
+					};
+				}
+				return themeManager.importThemeFile(
+					selected[0],
+					rootPath ?? workspaceRoot ?? undefined,
+				);
+			},
+
+			windowMinimize: (): { ok: boolean } => {
+				mainWindow?.minimize();
+				return { ok: true };
+			},
+
+			windowToggleMaximize: (): { maximized: boolean } => {
+				if (!mainWindow) return { maximized: false };
+				if (mainWindow.isMaximized()) {
+					mainWindow.unmaximize();
+				} else {
+					mainWindow.maximize();
+				}
+				return { maximized: mainWindow.isMaximized() };
+			},
+
+			windowClose: (): { ok: boolean } => {
+				mainWindow?.close();
+				return { ok: true };
+			},
+
+			updaterCheck: () => {
+				return checkForUpdates();
+			},
+
+			updaterDownloadAndOpen: ({ asset }) => {
+				return downloadAndOpenUpdate(asset);
+			},
+
+			updaterOpenExternal: async ({ url }) => {
+				return { ok: await openReleaseUrl(url) };
+			},
+
+			updaterGetLocalNotes: ({ version }) => {
+				const candidates = [
+					resolve(process.cwd(), "CHANGELOG.md"),
+					resolve(import.meta.dir, "../../CHANGELOG.md"),
+					resolve(dirname(process.execPath), "../Resources/app/CHANGELOG.md"),
+				];
+				for (const p of candidates) {
+					if (existsSync(p)) {
+						const md = extractChangelogForVersion(
+							readFileSync(p, "utf8"),
+							version || APP_VERSION,
+						);
+						if (md) return { markdown: md };
+					}
+				}
+				return { markdown: null };
+			},
+		},
+	},
+});
+
+const ptyPumpInterval = setInterval(() => {
+	for (const [ptyId, term] of ptySessions.entries()) {
+		const chunk = term.read();
+		if (chunk.length > 0) {
+			try {
+				rpc.send.ptyOutput({ ptyId, data: chunk });
+			} catch {}
+		}
+		if (!term.isAlive()) {
+			term.destroy();
+			ptySessions.delete(ptyId);
+			try {
+				rpc.send.ptyExit({ ptyId });
+			} catch {}
+		}
+	}
+}, 28);
+
+async function getMainViewUrl(): Promise<string> {
+	const channel = await Updater.localInfo.channel();
+	if (channel === "dev") {
+		try {
+			await fetch(DEV_SERVER_URL, { method: "HEAD" });
+			return DEV_SERVER_URL;
+		} catch {
+			// Fall back to bundled dist view
+		}
+	}
+	return "views://mainview/index.html";
+}
+
+const url = await getMainViewUrl();
+
+mainWindow = new BrowserWindow({
+	title: "Longwang — Polyglot Code Studio",
+	url,
+	rpc,
+	titleBarStyle: "hidden",
+	frame: {
+		width: 1440,
+		height: 920,
+	},
+});
+
+mainWindow.on("close", () => {
+	clearInterval(ptyPumpInterval);
+	for (const pt of pieceTables.values()) {
+		pt.destroy();
+	}
+	pieceTables.clear();
+	for (const pty of ptySessions.values()) {
+		pty.destroy();
+	}
+	ptySessions.clear();
+	lspManager.shutdownAll();
+});
+
+console.log(`Longwang v${APP_VERSION} started (${getCoreVersion()})`);
+
+// Check GitHub Releases once on app startup and notify webview if newer release exists
+setTimeout(() => {
+	void checkForUpdates().then((res) => {
+		if (res.updateAvailable) {
+			try {
+				rpc.send.updateAvailable(res);
+			} catch {}
+		}
+	});
+}, 1800);

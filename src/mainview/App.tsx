@@ -1,0 +1,1797 @@
+import {
+	ArrowLeftRight,
+	Blocks,
+	ChevronRight,
+	FileCode2,
+	Flame,
+	FlaskConical,
+	FolderOpen,
+	Keyboard,
+	Palette,
+	Pause,
+	Play,
+	Search,
+	Wand2,
+	WrapText,
+	X,
+} from "lucide-solid";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import type {
+	ExtensionLogEntry,
+	LongwangExtensionRecord,
+} from "../shared/extensionTypes";
+import type {
+	CppBuildResult,
+	CppOutlineResult,
+	CppProjectInfo,
+	CrdtSnapshotRecord,
+	LspDiagnostic,
+	PieceTableStats,
+	WrenPreset,
+} from "../shared/rpcSchema";
+import type { LongwangTheme } from "../shared/themeTypes";
+import BackdropStage, { type BackdropMode } from "./components/BackdropStage";
+import CodeMirrorPane, {
+	type IncrementalChange,
+} from "./components/CodeMirrorPane";
+import CommandPalette, { type PaletteCommand } from "./components/CommandPalette";
+import ExtensionManagerModal from "./components/ExtensionManagerModal";
+import ShortcutsModal from "./components/ShortcutsModal";
+import Sidebar, { type SidebarTab } from "./components/Sidebar";
+import TerminalPanel from "./components/TerminalPanel";
+import ThemeManagerModal from "./components/ThemeManagerModal";
+import TitleBar, { type AppMenuGroup } from "./components/TitleBar";
+import UpdaterModal from "./components/UpdaterModal";
+import { resolveLanguage } from "./lib/cmLanguage";
+import { wireDialogLightDismiss } from "./lib/dialogUtils";
+import { LoroBufferManager } from "./lib/loroBuffer";
+import {
+	hostRpc,
+	onLspDiagnostics,
+	onUpdateAvailable,
+} from "./lib/rpcClient";
+import { applyThemeToDocument } from "./lib/themeEngine";
+import type { UpdateCheckResult } from "../shared/updaterTypes";
+
+interface TabDocument {
+	path: string;
+	name: string;
+	text: string;
+	savedText: string;
+	dirty: boolean;
+	externalVersion: number;
+	docVersion: number;
+	stats: PieceTableStats;
+}
+
+function isCppFile(path: string | null): boolean {
+	if (!path) return false;
+	return /\.(c|cc|cpp|cxx|h|hh|hpp|hxx)$/i.test(path);
+}
+
+export default function App() {
+	const loro = new LoroBufferManager();
+
+	const [coreVersion, setCoreVersion] = createSignal("longwang_core");
+	const [workspaceRoot, setWorkspaceRoot] = createSignal("");
+	const [recentWorkspaces, setRecentWorkspaces] = createSignal<string[]>([]);
+	const [workspaceFiles, setWorkspaceFiles] = createSignal<string[]>([]);
+	const [wrenPresets, setWrenPresets] = createSignal<WrenPreset[]>([]);
+
+	const [tabs, setTabs] = createSignal<TabDocument[]>([]);
+	const [activePath, setActivePath] = createSignal<string | null>(null);
+	const [sidebarTab, setSidebarTab] = createSignal<SidebarTab>("explorer");
+	const [showSidebar, setShowSidebar] = createSignal(true);
+	const [showTerminal, setShowTerminal] = createSignal(true);
+	const [maximized, setMaximized] = createSignal(false);
+
+	// Editor ergonomics
+	const [wordWrap, setWordWrap] = createSignal(false);
+	const [fontSize, setFontSize] = createSignal(13.5);
+
+	// Backdrop cycler state: Still by default
+	const [backdropMode, setBackdropMode] = createSignal<BackdropMode>("stills");
+	const [backdropOpacity, setBackdropOpacity] = createSignal(0.38);
+	const [backdropPaused, setBackdropPaused] = createSignal(false);
+	const [stillIndex, setStillIndex] = createSignal(0);
+	const [videoIndex, setVideoIndex] = createSignal(0);
+	const [cycleIndex, setCycleIndex] = createSignal(0);
+	const [backdropStatus, setBackdropStatus] = createSignal({
+		stillsCount: 4,
+		videosCount: 4,
+		totalCount: 8,
+		currentTitle: "Sunken Jade Courtyard (沉玉龍庭)",
+	});
+	const [showRealmBar, setShowRealmBar] = createSignal(false);
+
+	// C/C++ IDE state
+	const [cppInfo, setCppInfo] = createSignal<CppProjectInfo | null>(null);
+	const [cppOutline, setCppOutline] = createSignal<CppOutlineResult | null>(null);
+	const [cppBuildResult, setCppBuildResult] = createSignal<CppBuildResult | null>(null);
+	const [cppBuilding, setCppBuilding] = createSignal(false);
+
+	// Extensions & Themes state
+	const [extensions, setExtensions] = createSignal<LongwangExtensionRecord[]>([]);
+	const [extensionLogs, setExtensionLogs] = createSignal<ExtensionLogEntry[]>([]);
+	const [userExtDir, setUserExtDir] = createSignal("");
+	const [themes, setThemes] = createSignal<LongwangTheme[]>([]);
+	const [activeThemeId, setActiveThemeId] = createSignal("east-sea-abyss");
+	const [previewTheme, setPreviewTheme] = createSignal<LongwangTheme | null>(null);
+	const [themesDir, setThemesDir] = createSignal("");
+
+	const [cursorPos, setCursorPos] = createSignal({ line: 1, col: 1, sel: 0 });
+	const [jumpTarget, setJumpTarget] = createSignal<{
+		line: number;
+		col: number;
+		nonce: number;
+	} | null>(null);
+
+	const [lspStatus, setLspStatus] = createSignal<string>("Lezer");
+	const [diagnosticsMap, setDiagnosticsMap] = createSignal<
+		Record<string, LspDiagnostic[]>
+	>({});
+	const [snapshots, setSnapshots] = createSignal<CrdtSnapshotRecord[]>([]);
+	const [loroTick, setLoroTick] = createSignal(0);
+	const [toastMsg, setToastMsg] = createSignal<string | null>(null);
+
+	// Modals
+	const [paletteOpen, setPaletteOpen] = createSignal(false);
+	const [paletteInitialQuery, setPaletteInitialQuery] = createSignal("");
+	const [extModalOpen, setExtModalOpen] = createSignal(false);
+	const [themeModalOpen, setThemeModalOpen] = createSignal(false);
+	const [shortcutsModalOpen, setShortcutsModalOpen] = createSignal(false);
+	const [updaterModalOpen, setUpdaterModalOpen] = createSignal(false);
+	const [updateResult, setUpdateResult] = createSignal<UpdateCheckResult | null>(
+		null,
+	);
+
+	const [newEntryState, setNewEntryState] = createSignal<{
+		parentDir: string;
+		isDir: boolean;
+	} | null>(null);
+	const [newEntryName, setNewEntryName] = createSignal("");
+	const [goToLineText, setGoToLineText] = createSignal("");
+	let newEntryDialogEl!: HTMLDialogElement;
+	let newEntryInputEl!: HTMLInputElement;
+	let goToLineDialogEl!: HTMLDialogElement;
+	let goToLineInputEl!: HTMLInputElement;
+
+	const activeTab = createMemo(
+		() => tabs().find((t) => t.path === activePath()) ?? null,
+	);
+	const activeIsCpp = createMemo(() => isCppFile(activePath()));
+	const activeTheme = createMemo(
+		() =>
+			previewTheme() ??
+			themes().find((t) => t.id === activeThemeId()) ??
+			themes()[0] ??
+			null,
+	);
+
+	const activeBreadcrumbs = createMemo(() => {
+		const p = activePath();
+		const root = workspaceRoot();
+		if (!p) return [];
+		const normalizedP = p.replace(/\\/g, "/");
+		const normalizedR = root.replace(/\\/g, "/");
+		const rel = normalizedP.startsWith(normalizedR)
+			? normalizedP.slice(normalizedR.length).replace(/^\/+/, "")
+			: normalizedP;
+		return rel.split("/").filter(Boolean);
+	});
+
+	const activeLoroMeta = createMemo(() => {
+		loroTick();
+		const path = activePath();
+		return path
+			? loro.getMeta(path)
+			: { opCount: 0, frontiersCount: 0, peerId: "-" };
+	});
+
+	function showToast(msg: string) {
+		setToastMsg(msg);
+		setTimeout(() => {
+			if (toastMsg() === msg) setToastMsg(null);
+		}, 2800);
+	}
+
+	function selectTheme(theme: LongwangTheme) {
+		setPreviewTheme(null);
+		setActiveThemeId(theme.id);
+		applyThemeToDocument(theme);
+		if (theme.backdropOpacity !== undefined) {
+			setBackdropOpacity(theme.backdropOpacity);
+		}
+		void hostRpc.themeSetActive({ themeId: theme.id });
+		showToast(`Theme: ${theme.name} (${theme.hanzi})`);
+	}
+
+	function handlePreviewTheme(theme: LongwangTheme) {
+		setPreviewTheme(theme);
+		applyThemeToDocument(theme);
+	}
+
+	function handleStillButtonClick() {
+		if (backdropMode() !== "stills") {
+			setBackdropMode("stills");
+			showToast("Backdrop: Still Realm");
+		} else {
+			const count = Math.max(1, backdropStatus().stillsCount);
+			setStillIndex((i) => (i + 1) % count);
+		}
+	}
+
+	function handleVideoButtonClick() {
+		if (backdropMode() !== "videos") {
+			setBackdropMode("videos");
+			showToast("Backdrop: Moving Video Realm");
+		} else {
+			const count = Math.max(1, backdropStatus().videosCount);
+			setVideoIndex((i) => (i + 1) % count);
+		}
+	}
+
+	function handleBackdropAutoAdvance() {
+		const mode = backdropMode();
+		if (mode === "stills") {
+			const c = Math.max(1, backdropStatus().stillsCount);
+			setStillIndex((i) => (i + 1) % c);
+		} else if (mode === "videos") {
+			const c = Math.max(1, backdropStatus().videosCount);
+			setVideoIndex((i) => (i + 1) % c);
+		} else if (mode === "cycle") {
+			const c = Math.max(1, backdropStatus().totalCount);
+			setCycleIndex((i) => (i + 1) % c);
+		}
+	}
+
+	async function refreshCppInfo(root = workspaceRoot()) {
+		if (!root) return;
+		const info = await hostRpc.cppInspect({ rootPath: root });
+		setCppInfo(info);
+	}
+
+	let outlineTimer: ReturnType<typeof setTimeout> | undefined;
+	function refreshCppOutline(text: string, path: string | null) {
+		if (!isCppFile(path)) {
+			setCppOutline(null);
+			return;
+		}
+		clearTimeout(outlineTimer);
+		outlineTimer = setTimeout(async () => {
+			const res = await hostRpc.cppOutline({ source: text });
+			setCppOutline(res);
+		}, 120);
+	}
+
+	createEffect(() => {
+		const tab = activeTab();
+		if (tab && isCppFile(tab.path)) {
+			refreshCppOutline(tab.text, tab.path);
+		} else {
+			setCppOutline(null);
+		}
+	});
+
+	async function persistTabs(nextTabs: TabDocument[], nextActive: string | null) {
+		await hostRpc.saveSessionTabs({
+			openFiles: nextTabs.map((t) => t.path),
+			activeFile: nextActive,
+		});
+	}
+
+	async function refreshSnapshots(filePath: string) {
+		const res = await hostRpc.listCrdtSnapshots({ filePath });
+		setSnapshots(res.snapshots);
+	}
+
+	async function ensureLspForFile(filePath: string, text: string, version: number) {
+		const lang = resolveLanguage(filePath);
+		if (lang.languageId === "plaintext" || lang.languageId === "wren") {
+			setLspStatus(`${lang.label} · Lezer`);
+			return;
+		}
+		const root = workspaceRoot();
+		if (!root) return;
+		const started = await hostRpc.lspStart({
+			languageId: lang.languageId,
+			rootPath: root,
+		});
+		if (started.available) {
+			setLspStatus(`LSP: ${started.serverName}`);
+			await hostRpc.lspSyncDocument({
+				languageId: lang.languageId,
+				filePath,
+				text,
+				version,
+				isOpen: true,
+			});
+		} else if (isCppFile(filePath)) {
+			setLspStatus(`${lang.label} · Dragon Kiln IDE`);
+		} else {
+			setLspStatus(`${lang.label} · Lezer`);
+		}
+	}
+
+	async function openFile(path: string, line?: number, col?: number) {
+		const existing = tabs().find((t) => t.path === path);
+		if (existing) {
+			setActivePath(path);
+			await persistTabs(tabs(), path);
+			await refreshSnapshots(path);
+			void ensureLspForFile(path, existing.text, existing.docVersion);
+			if (line !== undefined) {
+				setJumpTarget({ line, col: col ?? 1, nonce: Date.now() });
+			}
+			return;
+		}
+
+		const res = await hostRpc.openFile({ path });
+		if (!res.ok) {
+			showToast(`Open failed: ${res.error ?? path}`);
+			return;
+		}
+
+		loro.initDocument(path, res.text);
+		setLoroTick((n) => n + 1);
+
+		const name = path.split(/[/\\]/).pop() ?? path;
+		const doc: TabDocument = {
+			path,
+			name,
+			text: res.text,
+			savedText: res.text,
+			dirty: false,
+			externalVersion: 0,
+			docVersion: 1,
+			stats: res.stats,
+		};
+
+		const nextTabs = [...tabs(), doc];
+		setTabs(nextTabs);
+		setActivePath(path);
+		await persistTabs(nextTabs, path);
+		await refreshSnapshots(path);
+		void ensureLspForFile(path, res.text, 1);
+
+		if (line !== undefined) {
+			setJumpTarget({ line, col: col ?? 1, nonce: Date.now() });
+		}
+	}
+
+	async function pickAndOpenFiles() {
+		const res = await hostRpc.pickOpenFile();
+		for (const p of res.paths) {
+			await openFile(p);
+		}
+	}
+
+	async function closeTab(path: string) {
+		const current = tabs();
+		const idx = current.findIndex((t) => t.path === path);
+		if (idx === -1) return;
+		const nextTabs = current.filter((t) => t.path !== path);
+		loro.remove(path);
+
+		let nextActive = activePath();
+		if (nextActive === path) {
+			const fallback = nextTabs[Math.min(idx, nextTabs.length - 1)] ?? null;
+			nextActive = fallback ? fallback.path : null;
+		}
+		setTabs(nextTabs);
+		setActivePath(nextActive);
+		await persistTabs(nextTabs, nextActive);
+		if (nextActive) {
+			await refreshSnapshots(nextActive);
+		} else {
+			setSnapshots([]);
+		}
+	}
+
+	function cycleTab(delta: number) {
+		const current = tabs();
+		if (current.length <= 1) return;
+		const idx = current.findIndex((t) => t.path === activePath());
+		const next =
+			current[((idx < 0 ? 0 : idx) + delta + current.length) % current.length];
+		if (next) void openFile(next.path);
+	}
+
+	async function saveActiveFile() {
+		const tab = activeTab();
+		if (!tab) return;
+		const res = await hostRpc.saveFile({ path: tab.path, fullText: tab.text });
+		if (!res.ok) {
+			showToast(`Save failed: ${res.error ?? "unknown error"}`);
+			return;
+		}
+		setTabs((prev) =>
+			prev.map((t) =>
+				t.path === tab.path
+					? { ...t, savedText: t.text, dirty: false, stats: res.stats }
+					: t,
+			),
+		);
+		showToast(`Saved ${tab.name}`);
+	}
+
+	async function saveAllDirty() {
+		const dirtyTabs = tabs().filter((t) => t.dirty);
+		for (const tab of dirtyTabs) {
+			const res = await hostRpc.saveFile({ path: tab.path, fullText: tab.text });
+			if (res.ok) {
+				setTabs((prev) =>
+					prev.map((t) =>
+						t.path === tab.path
+							? { ...t, savedText: t.text, dirty: false, stats: res.stats }
+							: t,
+					),
+				);
+			}
+		}
+		if (dirtyTabs.length > 0) {
+			showToast(`Saved ${dirtyTabs.length} file(s)`);
+		}
+	}
+
+	let lspSyncTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function handleBufferChange(
+		filePath: string,
+		fullText: string,
+		changes: IncrementalChange[],
+	) {
+		for (const ch of changes) {
+			loro.applyChange(filePath, ch.charPos, ch.charDeleteLen, ch.insertText);
+		}
+		setLoroTick((n) => n + 1);
+
+		let nextVersion = 1;
+		setTabs((prev) =>
+			prev.map((t) => {
+				if (t.path !== filePath) return t;
+				nextVersion = t.docVersion + 1;
+				return {
+					...t,
+					text: fullText,
+					dirty: fullText !== t.savedText,
+					docVersion: nextVersion,
+				};
+			}),
+		);
+
+		void (async () => {
+			for (let i = 0; i < changes.length; i++) {
+				const ch = changes[i];
+				const res = await hostRpc.applyBufferEdit({
+					path: filePath,
+					pos: ch.bytePos,
+					deleteLen: ch.byteDeleteLen,
+					insertText: ch.insertText,
+					fullText: i === changes.length - 1 ? fullText : undefined,
+				});
+				if (res.ok) {
+					setTabs((prev) =>
+						prev.map((t) =>
+							t.path === filePath ? { ...t, stats: res.stats } : t,
+						),
+					);
+				}
+			}
+		})();
+
+		clearTimeout(lspSyncTimer);
+		lspSyncTimer = setTimeout(() => {
+			const lang = resolveLanguage(filePath).languageId;
+			void hostRpc.lspSyncDocument({
+				languageId: lang,
+				filePath,
+				text: fullText,
+				version: nextVersion,
+				isOpen: false,
+			});
+		}, 180);
+	}
+
+	function applyExternalTextToActive(newText: string) {
+		const tab = activeTab();
+		if (!tab) return;
+		const prevLen = tab.text.length;
+		loro.applyChange(tab.path, 0, prevLen, newText);
+		setLoroTick((n) => n + 1);
+
+		setTabs((prev) =>
+			prev.map((t) =>
+				t.path === tab.path
+					? {
+							...t,
+							text: newText,
+							dirty: newText !== t.savedText,
+							externalVersion: t.externalVersion + 1,
+							docVersion: t.docVersion + 1,
+						}
+					: t,
+			),
+		);
+
+		void hostRpc
+			.applyBufferEdit({
+				path: tab.path,
+				pos: 0,
+				deleteLen: new TextEncoder().encode(tab.text).byteLength,
+				insertText: newText,
+				fullText: newText,
+			})
+			.then((res) => {
+				if (res.ok) {
+					setTabs((prev) =>
+						prev.map((t) =>
+							t.path === tab.path ? { ...t, stats: res.stats } : t,
+						),
+					);
+				}
+			});
+	}
+
+	async function handleCppBuild(
+		config: "Debug" | "Release" | "RelWithDebInfo",
+		target?: string,
+	) {
+		if (!workspaceRoot()) return;
+		await saveAllDirty();
+		setCppBuilding(true);
+		setShowSidebar(true);
+		setSidebarTab("cpp");
+		try {
+			const res = await hostRpc.cppBuild({
+				rootPath: workspaceRoot(),
+				config,
+				target,
+			});
+			setCppBuildResult(res);
+			await refreshCppInfo();
+			showToast(
+				res.ok
+					? `C++23 Build Succeeded (${res.elapsedMs}ms)`
+					: `Build Failed (${res.diagnostics.length} diagnostics)`,
+			);
+		} finally {
+			setCppBuilding(false);
+		}
+	}
+
+	async function handleCppClean() {
+		if (!workspaceRoot()) return;
+		setCppBuilding(true);
+		try {
+			const res = await hostRpc.cppClean({ rootPath: workspaceRoot() });
+			setCppBuildResult(res);
+			await refreshCppInfo();
+			showToast(res.ok ? "Cleaned build artifacts" : "Clean failed");
+		} finally {
+			setCppBuilding(false);
+		}
+	}
+
+	async function handleCppTest() {
+		if (!workspaceRoot()) return;
+		setCppBuilding(true);
+		setShowSidebar(true);
+		setSidebarTab("cpp");
+		try {
+			const res = await hostRpc.cppTest({ rootPath: workspaceRoot() });
+			setCppBuildResult(res);
+			showToast(res.ok ? `CTest Passed (${res.elapsedMs}ms)` : "CTest Failed");
+		} finally {
+			setCppBuilding(false);
+		}
+	}
+
+	async function handleCppRunSingle() {
+		const tab = activeTab();
+		if (!tab || !isCppFile(tab.path)) return;
+		if (tab.dirty) await saveActiveFile();
+		setCppBuilding(true);
+		setShowSidebar(true);
+		setSidebarTab("cpp");
+		try {
+			const res = await hostRpc.cppRunSingle({ filePath: tab.path });
+			setCppBuildResult(res);
+			showToast(
+				res.ok
+					? `Compiled & Ran ${tab.name} (${res.elapsedMs}ms)`
+					: `Compile/Run Failed (exit ${res.exitCode})`,
+			);
+		} finally {
+			setCppBuilding(false);
+		}
+	}
+
+	async function handleCppFormat() {
+		const tab = activeTab();
+		if (!tab || !isCppFile(tab.path)) return;
+		const res = await hostRpc.cppFormat({
+			filePath: tab.path,
+			source: tab.text,
+			rootPath: workspaceRoot(),
+		});
+		if (res.ok) {
+			applyExternalTextToActive(res.formatted);
+			showToast(`Formatted ${tab.name} (clang-format)`);
+		} else {
+			showToast(res.error ?? "clang-format failed");
+		}
+	}
+
+	async function handleCppSwitchCompanion() {
+		const tab = activeTab();
+		if (!tab || !isCppFile(tab.path)) return;
+		const res = await hostRpc.cppSwitchCompanion({
+			filePath: tab.path,
+			rootPath: workspaceRoot(),
+		});
+		if (res.companionPath) {
+			await openFile(res.companionPath);
+		} else {
+			showToast("No companion header/source found");
+		}
+	}
+
+	async function handleCppScaffold(projectName: string) {
+		if (!workspaceRoot()) return;
+		const res = await hostRpc.cppScaffold({
+			rootPath: workspaceRoot(),
+			projectName,
+		});
+		if (res.ok) {
+			await refreshCppInfo();
+			const root = workspaceRoot();
+			setWorkspaceRoot("");
+			setWorkspaceRoot(root);
+			await openFile(res.entryFile);
+			showToast(`Scaffolded C++23 project "${projectName}"`);
+		} else {
+			showToast(res.error ?? "Scaffold failed");
+		}
+	}
+
+	async function handleGoToDefinition(symbol: string) {
+		if (!workspaceRoot() || !activeIsCpp()) return;
+		const res = await hostRpc.cppFindSymbol({
+			rootPath: workspaceRoot(),
+			symbolName: symbol,
+		});
+		if (res.locations.length > 0) {
+			const hit = res.locations[0];
+			await openFile(hit.filePath, hit.line, 1);
+			showToast(`F12 -> ${hit.name} (${hit.relPath}:${hit.line})`);
+		} else {
+			showToast(`Symbol "${symbol}" not found in workspace`);
+		}
+	}
+
+	async function handleRunExeInPty(exePath: string, args: string) {
+		setShowTerminal(true);
+		const spawned = await hostRpc.ptySpawn({
+			cwd: workspaceRoot(),
+			cols: 110,
+			rows: 24,
+		});
+		if (spawned.ok) {
+			const argPart = args.trim() ? ` ${args.trim()}` : "";
+			await hostRpc.ptyWrite({
+				ptyId: spawned.ptyId,
+				data: `& "${exePath}"${argPart}\r`,
+			});
+		}
+	}
+
+	async function switchWorkspace(root: string) {
+		const res = await hostRpc.setWorkspaceRoot({ root });
+		setWorkspaceRoot(res.workspaceRoot);
+		const listed = await hostRpc.listWorkspaceFiles({ root: res.workspaceRoot });
+		setWorkspaceFiles(listed.files);
+		await refreshCppInfo(res.workspaceRoot);
+		const extRes = await hostRpc.extList({ rootPath: res.workspaceRoot });
+		setExtensions(extRes.extensions);
+		setExtensionLogs(extRes.logs);
+		showToast(`Workspace: ${res.workspaceRoot}`);
+	}
+
+	async function pickWorkspaceFolder() {
+		const res = await hostRpc.pickWorkspaceFolder();
+		if (res.workspaceRoot) {
+			await switchWorkspace(res.workspaceRoot);
+		}
+	}
+
+	async function openUnifiedPalette(initialPrefix = "") {
+		if (workspaceRoot()) {
+			const listed = await hostRpc.listWorkspaceFiles({ root: workspaceRoot() });
+			setWorkspaceFiles(listed.files);
+		}
+		setPaletteInitialQuery(initialPrefix);
+		setPaletteOpen(true);
+	}
+
+	function openNewEntryDialog(parentDir: string, isDir: boolean) {
+		setNewEntryState({ parentDir, isDir });
+		setNewEntryName("");
+		if (!newEntryDialogEl.open) {
+			newEntryDialogEl.showModal();
+		}
+		queueMicrotask(() => newEntryInputEl?.focus());
+	}
+
+	async function confirmNewEntry(e: Event) {
+		e.preventDefault();
+		const st = newEntryState();
+		if (!st || !newEntryName().trim()) return;
+		const res = await hostRpc.createEntry({
+			parentDir: st.parentDir,
+			name: newEntryName().trim(),
+			isDir: st.isDir,
+		});
+		newEntryDialogEl.close();
+		if (res.ok) {
+			const root = workspaceRoot();
+			setWorkspaceRoot("");
+			setWorkspaceRoot(root);
+			if (!st.isDir) {
+				await openFile(res.path);
+			}
+		} else {
+			showToast(res.error ?? "Failed to create entry");
+		}
+	}
+
+	function openGoToLineModal() {
+		if (!activeTab()) return;
+		setGoToLineText(String(cursorPos().line));
+		if (!goToLineDialogEl.open) {
+			goToLineDialogEl.showModal();
+		}
+		queueMicrotask(() => {
+			goToLineInputEl?.focus();
+			goToLineInputEl?.select();
+		});
+	}
+
+	function confirmGoToLine(e: Event) {
+		e.preventDefault();
+		const parts = goToLineText().trim().split(":");
+		const line = Number(parts[0]);
+		const col = parts[1] ? Number(parts[1]) : 1;
+		goToLineDialogEl.close();
+		if (Number.isFinite(line) && line >= 1) {
+			setJumpTarget({
+				line,
+				col: Number.isFinite(col) && col >= 1 ? col : 1,
+				nonce: Date.now(),
+			});
+		}
+	}
+
+	const paletteCommands = createMemo<PaletteCommand[]>(() => [
+		{ id: "file-new", category: "FILE", label: "File: New File in Workspace", shortcut: "Ctrl+N", run: () => openNewEntryDialog(workspaceRoot(), false) },
+		{ id: "file-open", category: "FILE", label: "File: Open File...", shortcut: "Ctrl+O", run: () => void pickAndOpenFiles() },
+		{ id: "file-folder", category: "FILE", label: "Workspace: Open Folder...", run: () => void pickWorkspaceFolder() },
+		{ id: "save", category: "FILE", label: "File: Save Active Buffer", shortcut: "Ctrl+S", run: () => void saveActiveFile() },
+		{ id: "save-all", category: "FILE", label: "File: Save All Dirty Buffers", shortcut: "Ctrl+Shift+S", run: () => void saveAllDirty() },
+		{ id: "close-tab", category: "FILE", label: "File: Close Active Tab", shortcut: "Ctrl+W", run: () => activePath() && void closeTab(activePath()!) },
+		{ id: "goto-line", category: "NAV", label: "Navigate: Go to Line...", shortcut: "Ctrl+G", run: openGoToLineModal },
+		{ id: "word-wrap", category: "EDIT", label: `Editor: ${wordWrap() ? "Disable" : "Enable"} Word Wrap`, shortcut: "Alt+Z", run: () => setWordWrap((w) => !w) },
+		{ id: "zoom-in", category: "EDIT", label: "Editor: Increase Font Size", shortcut: "Ctrl+=", run: () => setFontSize((s) => Math.min(22, s + 1)) },
+		{ id: "zoom-out", category: "EDIT", label: "Editor: Decrease Font Size", shortcut: "Ctrl+-", run: () => setFontSize((s) => Math.max(10, s - 1)) },
+		{ id: "cpp-build", category: "C++", label: "Dragon Kiln: Build CMake Project (Release)", shortcut: "Ctrl+Shift+B", run: () => void handleCppBuild("Release") },
+		{ id: "cpp-clean", category: "C++", label: "Dragon Kiln: Clean CMake Build Artifacts", run: () => void handleCppClean() },
+		{ id: "cpp-test", category: "C++", label: "Dragon Kiln: Run CTest Suite", run: () => void handleCppTest() },
+		{ id: "cpp-run", category: "C++", label: "Dragon Kiln: Compile & Run Active C/C++ File", shortcut: "F5", run: () => void handleCppRunSingle() },
+		{ id: "cpp-format", category: "C++", label: "Dragon Kiln: Format Buffer with clang-format", shortcut: "Shift+Alt+F", run: () => void handleCppFormat() },
+		{ id: "cpp-companion", category: "C++", label: "Dragon Kiln: Switch Header / Source", shortcut: "Alt+O", run: () => void handleCppSwitchCompanion() },
+		{ id: "cpp-scaffold", category: "C++", label: "Dragon Kiln: Scaffold C++23 CMake Project", run: () => void handleCppScaffold("dragon_app") },
+		{ id: "search", category: "SEARCH", label: "Search: C++23 Multi-Threaded Find in Files", shortcut: "Ctrl+Shift+F", run: () => { setShowSidebar(true); setSidebarTab("search"); } },
+		{ id: "wren", category: "WREN", label: "Wren: Open Wren Oracles Studio", run: () => { setShowSidebar(true); setSidebarTab("wren"); } },
+		{ id: "crdt", category: "CRDT", label: "Loro: Open Night-Pearl CRDT & Piece Table Inspector", run: () => { setShowSidebar(true); setSidebarTab("crdt"); } },
+		{ id: "ext-modal", category: "EXT", label: "Extensions: Open Extension Manager (.lwext / .dll)", shortcut: "Ctrl+Shift+X", run: () => setExtModalOpen(true) },
+		{ id: "theme-modal", category: "THEME", label: "Themes: Open Imperial Theme Studio (.lwtheme)", shortcut: "Ctrl+,", run: () => setThemeModalOpen(true) },
+		{ id: "shortcuts-modal", category: "HELP", label: "Help: View Keyboard Shortcuts", run: () => setShortcutsModalOpen(true) },
+		{ id: "updater-modal", category: "HELP", label: "Updates: Check for Longwang Updates...", run: () => setUpdaterModalOpen(true) },
+		{ id: "backdrop-still", category: "PALACE", label: "Backdrop: Still Mode / Next Still", run: handleStillButtonClick },
+		{ id: "backdrop-video", category: "PALACE", label: "Backdrop: Video Mode / Next Video", run: handleVideoButtonClick },
+		{ id: "terminal", category: "VIEW", label: "View: Toggle Four Seas ConPTY Terminal", shortcut: "Ctrl+`", run: () => setShowTerminal((v) => !v) },
+		{ id: "sidebar", category: "VIEW", label: "View: Toggle Sidebar Drawer", shortcut: "Ctrl+B", run: () => setShowSidebar((v) => !v) },
+	]);
+
+	const appMenus = createMemo<AppMenuGroup[]>(() => [
+		{
+			id: "file",
+			label: "File",
+			items: [
+				{ id: "m-new", label: "New File...", shortcut: "Ctrl+N", action: () => openNewEntryDialog(workspaceRoot(), false) },
+				{ id: "m-open", label: "Open File...", shortcut: "Ctrl+O", action: () => void pickAndOpenFiles() },
+				{ id: "m-folder", label: "Open Workspace Folder...", action: () => void pickWorkspaceFolder() },
+				{ separator: true },
+				{ id: "m-save", label: "Save", shortcut: "Ctrl+S", action: () => void saveActiveFile() },
+				{ id: "m-save-all", label: "Save All", shortcut: "Ctrl+Shift+S", action: () => void saveAllDirty() },
+				{ id: "m-close", label: "Close Tab", shortcut: "Ctrl+W", action: () => activePath() && void closeTab(activePath()!) },
+				{ separator: true },
+				{ id: "m-exit", label: "Exit Longwang", action: () => void hostRpc.windowClose() },
+			],
+		},
+		{
+			id: "edit",
+			label: "Edit",
+			items: [
+				{ id: "m-palette", label: "Unified Command Palette", shortcut: "Ctrl+K", action: () => void openUnifiedPalette(">") },
+				{ id: "m-quick-open", label: "Quick Open File", shortcut: "Ctrl+P", action: () => void openUnifiedPalette("") },
+				{ id: "m-goto", label: "Go to Line...", shortcut: "Ctrl+G", action: openGoToLineModal },
+				{ id: "m-search", label: "C++23 Search in Files", shortcut: "Ctrl+Shift+F", action: () => { setShowSidebar(true); setSidebarTab("search"); } },
+				{ separator: true },
+				{ id: "m-wrap", label: `${wordWrap() ? "Disable" : "Enable"} Word Wrap`, shortcut: "Alt+Z", action: () => setWordWrap((w) => !w) },
+				{ id: "m-zoom-in", label: "Zoom In", shortcut: "Ctrl+=", action: () => setFontSize((s) => Math.min(22, s + 1)) },
+				{ id: "m-zoom-out", label: "Zoom Out", shortcut: "Ctrl+-", action: () => setFontSize((s) => Math.max(10, s - 1)) },
+			],
+		},
+		{
+			id: "forge",
+			label: "Forge (C++)",
+			items: [
+				{ id: "m-build", label: "Build CMake Project", shortcut: "Ctrl+Shift+B", action: () => void handleCppBuild("Release") },
+				{ id: "m-clean", label: "Clean Build", action: () => void handleCppClean() },
+				{ id: "m-ctest", label: "Run CTest Suite", action: () => void handleCppTest() },
+				{ id: "m-run", label: "Compile & Run Active File", shortcut: "F5", action: () => void handleCppRunSingle() },
+				{ separator: true },
+				{ id: "m-fmt", label: "Format with clang-format", shortcut: "Shift+Alt+F", action: () => void handleCppFormat() },
+				{ id: "m-companion", label: "Switch Header / Source", shortcut: "Alt+O", action: () => void handleCppSwitchCompanion() },
+				{ id: "m-symbols", label: "File Symbol Outline (@)", shortcut: "Ctrl+Shift+O", action: () => void openUnifiedPalette("@") },
+				{ id: "m-scaffold", label: "Init C++23 CMake Project", action: () => void handleCppScaffold("dragon_app") },
+			],
+		},
+		{
+			id: "palace",
+			label: "Palace",
+			items: [
+				{ id: "m-themes", label: "Theme Studio (.lwtheme)...", shortcut: "Ctrl+,", action: () => setThemeModalOpen(true) },
+				{ id: "m-still", label: "Still Backdrop / Next Still", action: handleStillButtonClick },
+				{ id: "m-video", label: "Video Backdrop / Next Video", action: handleVideoButtonClick },
+				{ id: "m-realm-bar", label: "Toggle Backdrop Controls", action: () => setShowRealmBar((v) => !v) },
+				{ separator: true },
+				{ id: "m-sidebar", label: "Toggle Sidebar", shortcut: "Ctrl+B", action: () => setShowSidebar((v) => !v) },
+				{ id: "m-term", label: "Toggle ConPTY Terminal", shortcut: "Ctrl+`", action: () => setShowTerminal((v) => !v) },
+			],
+		},
+		{
+			id: "tools",
+			label: "Tools",
+			items: [
+				{ id: "m-ext", label: "Extension Manager (.lwext / .dll)...", shortcut: "Ctrl+Shift+X", action: () => setExtModalOpen(true) },
+				{ id: "m-wren", label: "Wren Oracles Studio", action: () => { setShowSidebar(true); setSidebarTab("wren"); } },
+				{ id: "m-crdt", label: "Night-Pearl CRDT Inspector", action: () => { setShowSidebar(true); setSidebarTab("crdt"); } },
+				{ separator: true },
+				{ id: "m-keys", label: "Keyboard Shortcuts...", action: () => setShortcutsModalOpen(true) },
+				{ id: "m-updates", label: "Check for Updates...", action: () => setUpdaterModalOpen(true) },
+			],
+		},
+	]);
+
+	onMount(async () => {
+		wireDialogLightDismiss(newEntryDialogEl, () => {});
+		wireDialogLightDismiss(goToLineDialogEl, () => {});
+
+		const unsubDiag = onLspDiagnostics((payload) => {
+			setDiagnosticsMap((prev) => ({
+				...prev,
+				[payload.filePath]: payload.diagnostics,
+			}));
+		});
+		const unsubUpdate = onUpdateAvailable((res) => {
+			setUpdateResult(res);
+			if (res.updateAvailable) {
+				setUpdaterModalOpen(true);
+				showToast(`Update available: ${res.latestTag}`);
+			}
+		});
+
+		const onGlobalKey = (e: KeyboardEvent) => {
+			const key = e.key.toLowerCase();
+			if (e.key === "F1") {
+				e.preventDefault();
+				void openUnifiedPalette(">");
+			} else if (e.key === "F5") {
+				e.preventDefault();
+				void handleCppRunSingle();
+			} else if (e.ctrlKey && e.key === "Tab") {
+				e.preventDefault();
+				cycleTab(e.shiftKey ? -1 : 1);
+			} else if (e.ctrlKey && e.shiftKey && key === "s") {
+				e.preventDefault();
+				void saveAllDirty();
+			} else if (e.ctrlKey && key === "s") {
+				e.preventDefault();
+				void saveActiveFile();
+			} else if (e.ctrlKey && e.shiftKey && key === "p") {
+				e.preventDefault();
+				void openUnifiedPalette(">");
+			} else if (e.ctrlKey && e.shiftKey && key === "o") {
+				e.preventDefault();
+				void openUnifiedPalette("@");
+			} else if (e.ctrlKey && e.shiftKey && key === "x") {
+				e.preventDefault();
+				setExtModalOpen(true);
+			} else if (e.ctrlKey && e.shiftKey && key === "f") {
+				e.preventDefault();
+				setShowSidebar(true);
+				setSidebarTab("search");
+			} else if (e.ctrlKey && e.shiftKey && key === "b") {
+				e.preventDefault();
+				void handleCppBuild("Release");
+			} else if (e.ctrlKey && key === "p") {
+				e.preventDefault();
+				void openUnifiedPalette("");
+			} else if (e.ctrlKey && key === "k") {
+				e.preventDefault();
+				void openUnifiedPalette(">");
+			} else if (e.ctrlKey && key === "g") {
+				e.preventDefault();
+				openGoToLineModal();
+			} else if (e.ctrlKey && key === "n") {
+				e.preventDefault();
+				openNewEntryDialog(workspaceRoot(), false);
+			} else if (e.ctrlKey && key === "o") {
+				e.preventDefault();
+				void pickAndOpenFiles();
+			} else if (e.ctrlKey && key === "w") {
+				e.preventDefault();
+				const cur = activePath();
+				if (cur) void closeTab(cur);
+			} else if (e.ctrlKey && key === "b") {
+				e.preventDefault();
+				setShowSidebar((v) => !v);
+			} else if (e.ctrlKey && key === ",") {
+				e.preventDefault();
+				setThemeModalOpen(true);
+			} else if (e.ctrlKey && e.key === "`") {
+				e.preventDefault();
+				setShowTerminal((v) => !v);
+			} else if (e.altKey && key === "o") {
+				e.preventDefault();
+				void handleCppSwitchCompanion();
+			} else if (e.altKey && key === "z") {
+				e.preventDefault();
+				setWordWrap((w) => !w);
+			} else if (e.shiftKey && e.altKey && key === "f") {
+				e.preventDefault();
+				void handleCppFormat();
+			} else if (e.ctrlKey && (e.key === "=" || e.key === "+")) {
+				e.preventDefault();
+				setFontSize((s) => Math.min(22, s + 1));
+			} else if (e.ctrlKey && e.key === "-") {
+				e.preventDefault();
+				setFontSize((s) => Math.max(10, s - 1));
+			}
+		};
+		window.addEventListener("keydown", onGlobalKey);
+		onCleanup(() => {
+			unsubDiag();
+			unsubUpdate();
+			window.removeEventListener("keydown", onGlobalKey);
+		});
+
+		const startup = await hostRpc.getStartupState();
+		setCoreVersion(startup.coreVersion);
+		setWorkspaceRoot(startup.workspaceRoot);
+		setRecentWorkspaces(startup.recentWorkspaces);
+		setWrenPresets(startup.wrenPresets);
+
+		const [themeRes, extRes] = await Promise.all([
+			hostRpc.themeList({ rootPath: startup.workspaceRoot }),
+			hostRpc.extList({ rootPath: startup.workspaceRoot }),
+		]);
+
+		setThemes(themeRes.themes);
+		setActiveThemeId(themeRes.activeThemeId);
+		setThemesDir(themeRes.themesDir);
+		const initialTheme =
+			themeRes.themes.find((t) => t.id === themeRes.activeThemeId) ??
+			themeRes.themes[0];
+		if (initialTheme) {
+			applyThemeToDocument(initialTheme);
+			if (initialTheme.backdropOpacity !== undefined) {
+				setBackdropOpacity(initialTheme.backdropOpacity);
+			}
+		}
+
+		setExtensions(extRes.extensions);
+		setExtensionLogs(extRes.logs);
+		setUserExtDir(extRes.userExtDir);
+
+		await refreshCppInfo(startup.workspaceRoot);
+		const listed = await hostRpc.listWorkspaceFiles({
+			root: startup.workspaceRoot,
+		});
+		setWorkspaceFiles(listed.files);
+
+		for (const f of startup.openFiles.slice(0, 8)) {
+			await openFile(f);
+		}
+		if (startup.activeFile) {
+			setActivePath(startup.activeFile);
+		}
+	});
+
+	return (
+		<div class="h-screen w-screen relative overflow-hidden text-[var(--lw-text)]">
+			{/* Still-by-default & Cyclical Video/Still Dragon Palace Backdrop */}
+			<BackdropStage
+				mode={backdropMode()}
+				opacity={backdropOpacity()}
+				cycleSeconds={40}
+				paused={backdropPaused()}
+				stillIndex={stillIndex()}
+				videoIndex={videoIndex()}
+				cycleIndex={cycleIndex()}
+				onStatusChange={setBackdropStatus}
+				onAutoAdvance={handleBackdropAutoAdvance}
+			/>
+
+			<div class="relative z-10 h-full w-full flex flex-col overflow-hidden">
+				<TitleBar
+					menus={appMenus()}
+					backdropMode={backdropMode()}
+					showRealmBar={showRealmBar()}
+					showTerminal={showTerminal()}
+					hasDirtyTab={!!activeTab()?.dirty}
+					cppBuilding={cppBuilding()}
+					showCppBuild={!!cppInfo()?.hasCMake || activeIsCpp()}
+					maximized={maximized()}
+					onStillClick={handleStillButtonClick}
+					onVideoClick={handleVideoButtonClick}
+					onToggleRealmBar={() => setShowRealmBar((v) => !v)}
+					onOpenPalette={() => void openUnifiedPalette("")}
+					onCppBuild={() => void handleCppBuild("Release")}
+					onSave={() => void saveActiveFile()}
+					onToggleTerminal={() => setShowTerminal((v) => !v)}
+					onWinMinimize={() => void hostRpc.windowMinimize()}
+					onWinToggleMaximize={() =>
+						void hostRpc.windowToggleMaximize().then((r) => setMaximized(r.maximized))
+					}
+					onWinClose={() => void hostRpc.windowClose()}
+				/>
+
+				{/* Fine Backdrop Controls Strip */}
+				<Show when={showRealmBar()}>
+					<div class="px-3 py-1.5 border-b border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+						<div class="flex items-center gap-2">
+							<span class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
+								Palace Backdrop
+							</span>
+							<span class="font-mono-code text-[11px] text-[var(--lw-text)]">
+								{backdropStatus().currentTitle}
+							</span>
+						</div>
+						<div class="flex items-center gap-2">
+							<select
+								aria-label="Backdrop Mode"
+								value={backdropMode()}
+								onChange={(e) =>
+									setBackdropMode(e.currentTarget.value as BackdropMode)
+								}
+								class="px-2 py-0.5 text-xs rounded-[var(--lw-radius)] border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+							>
+								<option value="stills">Stills Mode</option>
+								<option value="videos">Moving Videos Mode</option>
+								<option value="cycle">Cycle All (Stills + Videos)</option>
+								<option value="procedural">Procedural Crystal Palace</option>
+							</select>
+							<button
+								type="button"
+								aria-label={backdropPaused() ? "Resume Auto-Cycle" : "Pause Auto-Cycle"}
+								onClick={() => setBackdropPaused((p) => !p)}
+								class="p-1 rounded-[var(--lw-radius)] lw-btn-theme"
+							>
+								{backdropPaused() ? (
+									<Play class="w-3.5 h-3.5" />
+								) : (
+									<Pause class="w-3.5 h-3.5" />
+								)}
+							</button>
+							<label class="flex items-center gap-1.5 text-[11px] text-[var(--lw-muted)]">
+								<span>Opacity ({Math.round(backdropOpacity() * 100)}%)</span>
+								<input
+									type="range"
+									min="0.10"
+									max="0.75"
+									step="0.02"
+									value={backdropOpacity()}
+									onInput={(e) =>
+										setBackdropOpacity(Number(e.currentTarget.value))
+									}
+									class="w-24"
+								/>
+							</label>
+						</div>
+					</div>
+				</Show>
+
+				{/* Main Workbench Body */}
+				<div class="flex-1 flex min-h-0 overflow-hidden">
+					<Show when={showSidebar()}>
+						<Sidebar
+							activeTab={sidebarTab()}
+							onSelectTab={setSidebarTab}
+							workspaceRoot={workspaceRoot()}
+							activeFile={activePath()}
+							activeIsCpp={activeIsCpp()}
+							pieceStats={activeTab()?.stats ?? null}
+							loroMeta={activeLoroMeta()}
+							snapshots={snapshots()}
+							wrenPresets={wrenPresets()}
+							cppInfo={cppInfo()}
+							cppOutline={cppOutline()}
+							cppBuildResult={cppBuildResult()}
+							cppBuilding={cppBuilding()}
+							extensions={extensions()}
+							extensionLogs={extensionLogs()}
+							userExtDir={userExtDir()}
+							themes={themes()}
+							activeThemeId={activeThemeId()}
+							themesDir={themesDir()}
+							onOpenWorkspacePicker={() => void pickWorkspaceFolder()}
+							onOpenFile={(p, l, c) => void openFile(p, l, c)}
+							onCreateEntry={openNewEntryDialog}
+							onDeleteEntry={async (targetPath) => {
+								const res = await hostRpc.deleteEntry({ path: targetPath });
+								if (res.ok) {
+									if (tabs().some((t) => t.path === targetPath)) {
+										await closeTab(targetPath);
+									}
+									const root = workspaceRoot();
+									setWorkspaceRoot("");
+									setWorkspaceRoot(root);
+									showToast(`Deleted ${targetPath.split(/[/\\]/).pop()}`);
+								} else {
+									showToast(res.error ?? "Delete failed");
+								}
+							}}
+							onLoadDir={async (dirPath) => (await hostRpc.listDir({ dirPath })).entries}
+							onSearchWorkspace={(query, caseSensitive, useRegex) =>
+								hostRpc.searchWorkspace({
+									root: workspaceRoot(),
+									query,
+									caseSensitive,
+									useRegex,
+								})
+							}
+							onRunWren={async (script) => {
+								const tab = activeTab();
+								const res = await hostRpc.evalWren({
+									script,
+									bufferText: tab?.text ?? "",
+								});
+								if (res.ok && res.hasTransform && tab) {
+									applyExternalTextToActive(res.transformedText);
+								}
+								return res;
+							}}
+							onCreateSnapshot={async (label) => {
+								const tab = activeTab();
+								if (!tab) return;
+								const snapshotBase64 = loro.exportSnapshotBase64(tab.path);
+								const res = await hostRpc.saveCrdtSnapshot({
+									filePath: tab.path,
+									label,
+									snapshotBase64,
+								});
+								setSnapshots(res.snapshots);
+								showToast(`Loro pearl "${label}" saved`);
+							}}
+							onRestoreSnapshot={(snap) => {
+								const tab = activeTab();
+								if (!tab) return;
+								const restored = loro.restoreFromSnapshotBase64(
+									tab.path,
+									snap.snapshotBase64,
+								);
+								setLoroTick((n) => n + 1);
+								applyExternalTextToActive(restored.text);
+								showToast(`Restored "${snap.label}"`);
+							}}
+							onCppBuild={handleCppBuild}
+							onCppClean={handleCppClean}
+							onCppTest={handleCppTest}
+							onCppRunSingle={handleCppRunSingle}
+							onCppFormat={handleCppFormat}
+							onCppSwitchCompanion={handleCppSwitchCompanion}
+							onCppScaffold={handleCppScaffold}
+							onWriteClangFormat={async (style) => {
+								await hostRpc.cppWriteClangFormat({
+									rootPath: workspaceRoot(),
+									style,
+								});
+								await refreshCppInfo();
+								showToast("Generated .clang-format");
+							}}
+							onSearchCppSymbol={async (symbol) =>
+								(
+									await hostRpc.cppFindSymbol({
+										rootPath: workspaceRoot(),
+										symbolName: symbol,
+									})
+								).locations
+							}
+							onRunExecutableInPty={handleRunExeInPty}
+							onToggleExtension={async (id, enabled) => {
+								const res = await hostRpc.extToggle({ id, enabled });
+								setExtensions(res.extensions);
+								setExtensionLogs(res.logs);
+							}}
+							onRunExtension={async (id) => {
+								const res = await hostRpc.extRun({
+									id,
+									bufferText: activeTab()?.text ?? "",
+								});
+								if (res.ok && res.transformedText) {
+									applyExternalTextToActive(res.transformedText);
+								}
+								const refreshed = await hostRpc.extList({});
+								setExtensionLogs(refreshed.logs);
+								return res;
+							}}
+							onCreateSampleExtension={async (name) => {
+								const res = await hostRpc.extCreateSample({ name });
+								setExtensions(res.extensions);
+								setExtensionLogs(res.logs);
+								showToast("Created .lwext pack");
+							}}
+							onRescanExtensions={async () => {
+								const res = await hostRpc.extList({ rootPath: workspaceRoot() });
+								setExtensions(res.extensions);
+								setExtensionLogs(res.logs);
+							}}
+							onSelectTheme={selectTheme}
+							onPreviewTheme={handlePreviewTheme}
+							onSaveCustomTheme={async (theme) => {
+								const res = await hostRpc.themeSaveCustom({
+									theme,
+									rootPath: workspaceRoot(),
+								});
+								setPreviewTheme(null);
+								setThemes(res.themes);
+								setActiveThemeId(res.activeThemeId);
+								showToast(`Saved .lwtheme: ${theme.name}`);
+							}}
+							onImportTheme={async () => {
+								const res = await hostRpc.themeImportPicker({
+									rootPath: workspaceRoot(),
+								});
+								setThemes(res.themes);
+								setActiveThemeId(res.activeThemeId);
+								const chosen = res.themes.find((t) => t.id === res.activeThemeId);
+								if (res.ok && chosen) {
+									applyThemeToDocument(chosen);
+									showToast(`Imported .lwtheme: ${chosen.name}`);
+								} else if (res.error) {
+									showToast(res.error);
+								}
+							}}
+						/>
+					</Show>
+
+					{/* Center Editor + Bottom Terminal Column */}
+					<div class="flex-1 flex flex-col min-w-0 min-h-0">
+						{/* Tab Bar + Contextual C/C++ IDE Ribbon */}
+						<div class="h-9 border-b border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass flex items-center justify-between shrink-0">
+							<div class="flex items-center h-full overflow-x-auto lw-scroll min-w-0">
+								<For each={tabs()}>
+									{(tab) => {
+										const isActive = () => tab.path === activePath();
+										return (
+											<div
+												class={`group h-full flex items-center gap-2 px-3 border-r border-[var(--lw-border)] text-xs cursor-pointer select-none shrink-0 transition-colors ${
+													isActive()
+														? "bg-[var(--lw-bg-void)] text-[var(--lw-jade)] border-t-2 border-t-[var(--lw-amber)] shadow-[inset_0_2px_10px_var(--lw-accent-glow)]"
+														: "text-[var(--lw-muted)] hover:text-[var(--lw-text)] hover:bg-[var(--lw-bg-elevated)]"
+												}`}
+												onClick={() => void openFile(tab.path)}
+											>
+												<FileCode2
+													class={`w-3.5 h-3.5 shrink-0 ${
+														isCppFile(tab.path) ? "text-[var(--lw-amber)]" : ""
+													}`}
+												/>
+												<span class="font-mono-code">{tab.name}</span>
+												<Show when={tab.dirty}>
+													<span
+														class="w-2 h-2 rounded-full bg-[var(--lw-cinnabar)]"
+														title="Unsaved changes"
+													/>
+												</Show>
+												<button
+													type="button"
+													aria-label={`Close ${tab.name}`}
+													onClick={(e) => {
+														e.stopPropagation();
+														void closeTab(tab.path);
+													}}
+													class="p-0.5 rounded opacity-60 group-hover:opacity-100 hover:bg-[var(--lw-bg-elevated)]"
+												>
+													<X class="w-3 h-3" />
+												</button>
+											</div>
+										);
+									}}
+								</For>
+							</div>
+
+							<div class="flex items-center gap-1 px-2 border-l border-[var(--lw-border)] shrink-0">
+								<button
+									type="button"
+									title="Toggle Word Wrap (Alt+Z)"
+									onClick={() => setWordWrap((w) => !w)}
+									class={`p-1 rounded-[calc(var(--lw-radius)-2px)] text-[11px] ${
+										wordWrap()
+											? "text-[var(--lw-jade)] bg-[var(--lw-btn-hover)]"
+											: "text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+									}`}
+								>
+									<WrapText class="w-3.5 h-3.5" />
+								</button>
+
+								<Show when={activeIsCpp()}>
+									<button
+										type="button"
+										title="Switch Header/Source (Alt+O)"
+										onClick={() => void handleCppSwitchCompanion()}
+										class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] flex items-center gap-1"
+									>
+										<ArrowLeftRight class="w-3 h-3" />
+										<span>H/CPP</span>
+									</button>
+									<button
+										type="button"
+										title="clang-format (Shift+Alt+F)"
+										onClick={() => void handleCppFormat()}
+										class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-[var(--lw-jade)] flex items-center gap-1"
+									>
+										<Wand2 class="w-3 h-3" />
+										<span>Fmt</span>
+									</button>
+									<button
+										type="button"
+										title="Compile & Run Current C/C++ File (F5)"
+										disabled={cppBuilding()}
+										onClick={() => void handleCppRunSingle()}
+										class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-amber text-[11px] flex items-center gap-1"
+									>
+										<Play class="w-3 h-3" />
+										<span>Run</span>
+									</button>
+									<Show when={cppInfo()?.hasTests}>
+										<button
+											type="button"
+											title="Run CTest"
+											disabled={cppBuilding()}
+											onClick={() => void handleCppTest()}
+											class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-theme text-[11px] text-[var(--lw-amber)] flex items-center gap-1"
+										>
+											<FlaskConical class="w-3 h-3" />
+											<span>Test</span>
+										</button>
+									</Show>
+								</Show>
+							</div>
+						</div>
+
+						{/* Breadcrumbs Strip */}
+						<Show when={activeBreadcrumbs().length > 0}>
+							<div class="h-6 px-3 border-b border-[var(--lw-border)] bg-[var(--lw-bg-void)] lw-glass flex items-center gap-1 text-[11px] font-mono-code text-[var(--lw-muted)] overflow-x-auto lw-scroll shrink-0">
+								<For each={activeBreadcrumbs()}>
+									{(seg, idx) => (
+										<>
+											<Show when={idx() > 0}>
+												<ChevronRight class="w-3 h-3 shrink-0 opacity-60" />
+											</Show>
+											<span
+												class={
+													idx() === activeBreadcrumbs().length - 1
+														? "text-[var(--lw-text)] font-medium"
+														: ""
+												}
+											>
+												{seg}
+											</span>
+										</>
+									)}
+								</For>
+								<Show when={activeIsCpp()}>
+									<span class="ml-auto text-[10px] text-[var(--lw-amber)]">
+										F12: Go to Definition · Alt+O: H/CPP · F5: Run
+									</span>
+								</Show>
+							</div>
+						</Show>
+
+						{/* Editor Surface */}
+						<main class="flex-1 min-h-0 relative overflow-hidden">
+							<Show
+								when={activeTab()}
+								fallback={
+									<div class="h-full w-full flex flex-col items-center justify-center p-8 text-center">
+										<div class="p-7 rounded-[var(--lw-radius)] border border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass lw-corner-ornament shadow-2xl max-w-xl w-full flex flex-col items-center">
+											<div class="w-16 h-16 rounded-[var(--lw-radius)] lw-seal-stamp flex items-center justify-center text-2xl font-bold mb-4">
+												龍王
+											</div>
+											<h2 class="text-xl font-bold tracking-tight mb-1">
+												Longwang · East Sea Dragon Palace
+											</h2>
+											<p class="text-xs text-[var(--lw-muted)] mb-5 font-mono-code">
+												{coreVersion()}
+											</p>
+											<div class="flex flex-wrap justify-center gap-2 mb-5">
+												<button
+													type="button"
+													onClick={() => void openUnifiedPalette("")}
+													class="px-3 py-1.5 rounded-[var(--lw-radius)] bg-[var(--lw-jade)] text-[#041014] text-xs font-semibold flex items-center gap-1.5 shadow-[0_0_14px_var(--lw-accent-glow)]"
+												>
+													<Search class="w-3.5 h-3.5" />
+													Command Palette (Ctrl+K)
+												</button>
+												<button
+													type="button"
+													onClick={() => { setShowSidebar(true); setSidebarTab("cpp"); }}
+													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-amber text-xs flex items-center gap-1.5"
+												>
+													<Flame class="w-3.5 h-3.5" />
+													Dragon Kiln C/C++ IDE
+												</button>
+												<button
+													type="button"
+													onClick={() => void pickWorkspaceFolder()}
+													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-theme text-xs flex items-center gap-1.5"
+												>
+													<FolderOpen class="w-3.5 h-3.5" />
+													Open Folder
+												</button>
+												<button
+													type="button"
+													onClick={() => setThemeModalOpen(true)}
+													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-theme text-xs flex items-center gap-1.5"
+												>
+													<Palette class="w-3.5 h-3.5 text-[var(--lw-amber)]" />
+													Themes
+												</button>
+												<button
+													type="button"
+													onClick={() => setExtModalOpen(true)}
+													class="px-3 py-1.5 rounded-[var(--lw-radius)] lw-btn-theme text-xs flex items-center gap-1.5"
+												>
+													<Blocks class="w-3.5 h-3.5 text-[var(--lw-jade)]" />
+													Extensions
+												</button>
+											</div>
+											<Show when={recentWorkspaces().length > 0}>
+												<div class="w-full text-left border border-[var(--lw-border)] rounded-[var(--lw-radius)] p-3 bg-[var(--lw-bg-void)]">
+													<div class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold mb-2">
+														Recent Realms (SQLite)
+													</div>
+													<div class="space-y-1">
+														<For each={recentWorkspaces().slice(0, 5)}>
+															{(ws) => (
+																<button
+																	type="button"
+																	onClick={() => void switchWorkspace(ws)}
+																	class="w-full text-left px-2 py-1 rounded text-xs font-mono-code truncate hover:bg-[var(--lw-bg-elevated)] hover:text-[var(--lw-jade)]"
+																>
+																	{ws}
+																</button>
+															)}
+														</For>
+													</div>
+												</div>
+											</Show>
+										</div>
+									</div>
+								}
+							>
+								{(tab) => (
+									<CodeMirrorPane
+										filePath={tab().path}
+										initialText={tab().text}
+										externalVersion={tab().externalVersion}
+										externalText={tab().text}
+										diagnostics={diagnosticsMap()[tab().path] ?? []}
+										activeTheme={activeTheme()}
+										extensions={extensions()}
+										wordWrap={wordWrap()}
+										fontSize={fontSize()}
+										jumpToLine={jumpTarget()}
+										onBufferChange={handleBufferChange}
+										onCursorChange={(line, col, sel) =>
+											setCursorPos({ line, col, sel })
+										}
+										onSaveRequest={() => void saveActiveFile()}
+										onGoToDefinition={(sym) => void handleGoToDefinition(sym)}
+									/>
+								)}
+							</Show>
+
+							<Show when={toastMsg()}>
+								{(msg) => (
+									<div class="absolute bottom-3 right-4 px-3 py-1.5 rounded-[var(--lw-radius)] border border-[var(--lw-amber)] bg-[var(--lw-menu-bg)] lw-glass text-xs font-mono-code text-[var(--lw-amber)] shadow-[0_8px_28px_rgba(0,0,0,0.45)]">
+										{msg()}
+									</div>
+								)}
+							</Show>
+						</main>
+
+						<Show when={showTerminal()}>
+							<TerminalPanel
+								workspaceRoot={workspaceRoot()}
+								diagnosticsMap={diagnosticsMap()}
+								onJumpToDiagnostic={(fp, line, col) =>
+									void openFile(fp, line, col)
+								}
+								onClose={() => setShowTerminal(false)}
+							/>
+						</Show>
+					</div>
+				</div>
+
+				{/* Imperial Status Bar */}
+				<footer class="h-6 px-3 border-t border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass flex items-center justify-between text-[11px] font-mono-code text-[var(--lw-muted)] shrink-0">
+					<div class="flex items-center gap-3 min-w-0">
+						<span class="text-[var(--lw-amber)] font-semibold">LONGWANG 龍王</span>
+						<span class="truncate">{lspStatus()}</span>
+						<Show when={activeTab()}>
+							{(t) => (
+								<span>
+									PieceTable: {t().stats.pieces} spans · {t().stats.lines} lines
+								</span>
+							)}
+						</Show>
+					</div>
+					<div class="flex items-center gap-3 shrink-0">
+						<Show when={updateResult()?.updateAvailable}>
+							<button
+								type="button"
+								onClick={() => setUpdaterModalOpen(true)}
+								class="px-1.5 py-0.2 rounded bg-[color-mix(in_srgb,var(--lw-amber)_20%,transparent)] text-[var(--lw-amber)] border border-[var(--lw-amber)]/45 font-semibold"
+							>
+								Update {updateResult()?.latestTag}
+							</button>
+						</Show>
+						<button
+							type="button"
+							onClick={() => setUpdaterModalOpen(true)}
+							class="hover:text-[var(--lw-jade)]"
+							title="Check for Updates"
+						>
+							v{updateResult()?.currentVersion ?? "0.1.0"}
+						</button>
+						<button
+							type="button"
+							onClick={() => setShortcutsModalOpen(true)}
+							class="flex items-center gap-1 hover:text-[var(--lw-jade)]"
+							title="View Keyboard Shortcuts"
+						>
+							<Keyboard class="w-3 h-3" />
+							<span>Keys</span>
+						</button>
+						<button
+							type="button"
+							onClick={() => setExtModalOpen(true)}
+							class="flex items-center gap-1 hover:text-[var(--lw-jade)]"
+							title="Open Extension Manager Modal (Ctrl+Shift+X)"
+						>
+							<Blocks class="w-3 h-3" />
+							<span>{extensions().filter((e) => e.enabled).length} ext</span>
+						</button>
+						<button
+							type="button"
+							onClick={() => setThemeModalOpen(true)}
+							class="flex items-center gap-1 hover:text-[var(--lw-amber)]"
+							title="Open Theme Studio Modal (Ctrl+,)"
+						>
+							<Palette class="w-3 h-3" />
+							<span>{activeTheme()?.hanzi ?? "Theme"}</span>
+						</button>
+						<span>Loro: {activeLoroMeta().opCount} ops</span>
+						<button
+							type="button"
+							onClick={openGoToLineModal}
+							class="hover:text-[var(--lw-jade)]"
+							title="Go to Line (Ctrl+G)"
+						>
+							Ln {cursorPos().line}, Col {cursorPos().col}
+							{cursorPos().sel > 0 ? ` (${cursorPos().sel} sel)` : ""}
+						</button>
+					</div>
+				</footer>
+			</div>
+
+			{/* Unified Command Palette */}
+			<CommandPalette
+				open={paletteOpen()}
+				initialQuery={paletteInitialQuery()}
+				files={workspaceFiles()}
+				workspaceRoot={workspaceRoot()}
+				commands={paletteCommands()}
+				symbols={cppOutline()?.symbols ?? []}
+				activeFile={activePath()}
+				onOpenFile={(full, line) => void openFile(full, line)}
+				onJumpLine={(line, col) =>
+					setJumpTarget({ line, col, nonce: Date.now() })
+				}
+				onClose={() => setPaletteOpen(false)}
+			/>
+
+			{/* Separate UI-Consistent Modals for Extensions, Themes, & Shortcuts */}
+			<ExtensionManagerModal
+				open={extModalOpen()}
+				extensions={extensions()}
+				logs={extensionLogs()}
+				userExtDir={userExtDir()}
+				onToggle={async (id, enabled) => {
+					const res = await hostRpc.extToggle({ id, enabled });
+					setExtensions(res.extensions);
+					setExtensionLogs(res.logs);
+				}}
+				onRun={async (id) => {
+					const res = await hostRpc.extRun({
+						id,
+						bufferText: activeTab()?.text ?? "",
+					});
+					if (res.ok && res.transformedText) {
+						applyExternalTextToActive(res.transformedText);
+					}
+					const refreshed = await hostRpc.extList({});
+					setExtensionLogs(refreshed.logs);
+					return res;
+				}}
+				onCreateSample={async (name) => {
+					const res = await hostRpc.extCreateSample({ name });
+					setExtensions(res.extensions);
+					setExtensionLogs(res.logs);
+					showToast("Created .lwext pack");
+				}}
+				onRescan={async () => {
+					const res = await hostRpc.extList({ rootPath: workspaceRoot() });
+					setExtensions(res.extensions);
+					setExtensionLogs(res.logs);
+				}}
+				onClose={() => setExtModalOpen(false)}
+			/>
+
+			<ThemeManagerModal
+				open={themeModalOpen()}
+				themes={themes()}
+				activeThemeId={activeThemeId()}
+				themesDir={themesDir()}
+				onSelectTheme={selectTheme}
+				onPreviewTheme={handlePreviewTheme}
+				onSaveCustomTheme={async (theme) => {
+					const res = await hostRpc.themeSaveCustom({
+						theme,
+						rootPath: workspaceRoot(),
+					});
+					setPreviewTheme(null);
+					setThemes(res.themes);
+					setActiveThemeId(res.activeThemeId);
+					showToast(`Saved .lwtheme: ${theme.name}`);
+				}}
+				onImportTheme={async () => {
+					const res = await hostRpc.themeImportPicker({
+						rootPath: workspaceRoot(),
+					});
+					setThemes(res.themes);
+					setActiveThemeId(res.activeThemeId);
+					const chosen = res.themes.find((t) => t.id === res.activeThemeId);
+					if (res.ok && chosen) {
+						applyThemeToDocument(chosen);
+						showToast(`Imported .lwtheme: ${chosen.name}`);
+					} else if (res.error) {
+						showToast(res.error);
+					}
+				}}
+				onClose={() => {
+					setPreviewTheme(null);
+					const current = themes().find((t) => t.id === activeThemeId());
+					if (current) applyThemeToDocument(current);
+					setThemeModalOpen(false);
+				}}
+			/>
+
+			<ShortcutsModal
+				open={shortcutsModalOpen()}
+				onClose={() => setShortcutsModalOpen(false)}
+			/>
+
+			<UpdaterModal
+				open={updaterModalOpen()}
+				initialResult={updateResult()}
+				onResultUpdate={setUpdateResult}
+				onClose={() => setUpdaterModalOpen(false)}
+			/>
+
+			{/* Native Top-Layer Modal for Creating a File / Folder */}
+			<dialog
+				ref={newEntryDialogEl}
+				aria-labelledby="lw-new-entry-title"
+				{...({ closedby: "any" } as any)}
+				class="w-[420px] max-w-[90vw] mx-auto mt-[18vh] p-4 lw-corner-ornament"
+			>
+				<h1 id="lw-new-entry-title" class="text-sm font-semibold mb-2">
+					{newEntryState()?.isDir ? "Create New Folder" : "Create New File"}
+				</h1>
+				<p class="text-[11px] font-mono-code text-[var(--lw-muted)] truncate mb-3">
+					{newEntryState()?.parentDir}
+				</p>
+				<form onSubmit={confirmNewEntry} class="space-y-3">
+					<input
+						ref={newEntryInputEl}
+						type="text"
+						autofocus
+						value={newEntryName()}
+						onInput={(e) => setNewEntryName(e.currentTarget.value)}
+						placeholder={newEntryState()?.isDir ? "folder-name" : "dragon.cpp"}
+						class="w-full px-2.5 py-1.5 text-xs font-mono-code rounded-[var(--lw-radius)] border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)] focus:outline-none focus:border-[var(--lw-jade)]"
+					/>
+					<div class="flex justify-end gap-2">
+						<button
+							type="button"
+							onClick={() => newEntryDialogEl.close()}
+							class="px-3 py-1 text-xs rounded-[var(--lw-radius)] lw-btn-theme"
+						>
+							Cancel
+						</button>
+						<button
+							type="submit"
+							class="px-3 py-1 text-xs rounded-[var(--lw-radius)] bg-[var(--lw-jade)] text-[#041014] font-semibold"
+						>
+							Create
+						</button>
+					</div>
+				</form>
+			</dialog>
+
+			{/* Native Top-Layer Modal for Go to Line (Ctrl+G) */}
+			<dialog
+				ref={goToLineDialogEl}
+				aria-labelledby="lw-goto-line-title"
+				{...({ closedby: "any" } as any)}
+				class="w-[340px] max-w-[90vw] mx-auto mt-[18vh] p-4 lw-corner-ornament"
+			>
+				<h1 id="lw-goto-line-title" class="text-sm font-semibold mb-2">
+					Go to Line (:Column)
+				</h1>
+				<form onSubmit={confirmGoToLine} class="space-y-3">
+					<input
+						ref={goToLineInputEl}
+						type="text"
+						autofocus
+						value={goToLineText()}
+						onInput={(e) => setGoToLineText(e.currentTarget.value)}
+						placeholder="e.g. 42 or 42:10"
+						class="w-full px-2.5 py-1.5 text-xs font-mono-code rounded-[var(--lw-radius)] border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)] focus:outline-none focus:border-[var(--lw-jade)]"
+					/>
+					<div class="flex justify-end gap-2">
+						<button
+							type="button"
+							onClick={() => goToLineDialogEl.close()}
+							class="px-3 py-1 text-xs rounded-[var(--lw-radius)] lw-btn-theme"
+						>
+							Cancel
+						</button>
+						<button
+							type="submit"
+							class="px-3 py-1 text-xs rounded-[var(--lw-radius)] bg-[var(--lw-jade)] text-[#041014] font-semibold"
+						>
+							Jump
+						</button>
+					</div>
+				</form>
+			</dialog>
+		</div>
+	);
+}

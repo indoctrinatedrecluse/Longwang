@@ -1,0 +1,366 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark light;
+
+  --lw-radius: 8px;
+
+  /* Xuánmò (玄墨) Obsidian Ink & Celadon Porcelain */
+  --lw-bg-void-dark: rgba(6, 11, 16, 0.72);
+  --lw-bg-void-light: rgba(244, 247, 246, 0.84);
+  --lw-bg-panel-dark: rgba(9, 17, 24, 0.82);
+  --lw-bg-panel-light: rgba(255, 255, 255, 0.88);
+  --lw-bg-elevated-dark: rgba(16, 30, 42, 0.9);
+  --lw-bg-elevated-light: rgba(226, 236, 234, 0.94);
+
+  /* Jade-Lattice Borders */
+  --lw-border-dark: rgba(45, 212, 191, 0.22);
+  --lw-border-light: rgba(13, 148, 136, 0.24);
+
+  /* Typography */
+  --lw-text-dark: #e2f1ee;
+  --lw-text-light: #0d1b1e;
+  --lw-muted-dark: #7ca09b;
+  --lw-muted-light: #476460;
+
+  /* Mythological Accents: Bìyù Jade, Huángjīn Dragon Gold, Zhūshā Cinnabar Seal */
+  --lw-jade-dark: #2dd4bf;
+  --lw-jade-light: #0f766e;
+  --lw-amber-dark: #f59e0b;
+  --lw-amber-light: #b45309;
+  --lw-cinnabar-dark: #e11d48;
+  --lw-cinnabar-light: #be123c;
+
+  --lw-bg-void: light-dark(var(--lw-bg-void-light), var(--lw-bg-void-dark));
+  --lw-bg-panel: light-dark(var(--lw-bg-panel-light), var(--lw-bg-panel-dark));
+  --lw-bg-elevated: light-dark(var(--lw-bg-elevated-light), var(--lw-bg-elevated-dark));
+  --lw-border: light-dark(var(--lw-border-light), var(--lw-border-dark));
+  --lw-text: light-dark(var(--lw-text-light), var(--lw-text-dark));
+  --lw-muted: light-dark(var(--lw-muted-light), var(--lw-muted-dark));
+  --lw-jade: light-dark(var(--lw-jade-light), var(--lw-jade-dark));
+  --lw-amber: light-dark(var(--lw-amber-light), var(--lw-amber-dark));
+  --lw-cinnabar: light-dark(var(--lw-cinnabar-light), var(--lw-cinnabar-dark));
+
+  --lw-accent-glow: rgba(45, 212, 191, 0.35);
+  --lw-btn-bg: rgba(15, 28, 38, 0.85);
+  --lw-btn-hover: rgba(45, 212, 191, 0.16);
+  --lw-btn-text: var(--lw-text);
+  --lw-menu-bg: rgba(8, 16, 24, 0.96);
+  --lw-menu-border: rgba(245, 158, 11, 0.35);
+  --lw-menu-hover: rgba(45, 212, 191, 0.16);
+  --lw-win-btn-bg: rgba(255, 255, 255, 0.04);
+  --lw-win-btn-hover: rgba(45, 212, 191, 0.22);
+  --lw-win-close-hover: rgba(225, 29, 72, 0.85);
+  --lw-seal-bg: linear-gradient(145deg, #e11d48, #9f1239);
+  --lw-seal-border: rgba(251, 191, 36, 0.65);
+
+  --scrollbar-thumb: light-dark(#648b86, #254a4a);
+  --scrollbar-track: light-dark(#e2ecea, #060b10);
+
+  accent-color: var(--lw-jade);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* Electrobun drag regions */
+.electrobun-webkit-app-region-drag {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.electrobun-webkit-app-region-no-drag {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: light-dark(#eef4f2, #04080c);
+  color: var(--lw-text);
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+}
+
+/* Procedural East Sea Dragon Palace (東海水晶宮) animated caustic backdrop */
+.lw-procedural-palace {
+  background:
+    radial-gradient(ellipse 80% 55% at 15% 15%, light-dark(rgba(13, 148, 136, 0.14), rgba(45, 212, 191, 0.13)), transparent 65%),
+    radial-gradient(ellipse 65% 50% at 85% 80%, light-dark(rgba(217, 119, 6, 0.1), rgba(245, 158, 11, 0.1)), transparent 60%),
+    radial-gradient(circle at 50% 45%, light-dark(rgba(190, 18, 60, 0.05), rgba(225, 29, 72, 0.06)), transparent 55%),
+    linear-gradient(155deg, light-dark(#edf5f3, #03070b) 0%, light-dark(#ddebe7, #07131a) 50%, light-dark(#e8f1ee, #04090e) 100%);
+  animation: lw-abyss-drift 26s ease-in-out infinite alternate;
+}
+
+.lw-procedural-palace::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: light-dark(0.06, 0.08);
+  background-image:
+    radial-gradient(circle at 100% 150%, var(--lw-jade) 24%, transparent 25%),
+    radial-gradient(circle at 0% 150%, var(--lw-jade) 24%, transparent 25%),
+    radial-gradient(circle at 50% 100%, transparent 10%, var(--lw-jade) 11%, transparent 12%),
+    radial-gradient(circle at 50% 0%, transparent 10%, var(--lw-amber) 11%, transparent 12%);
+  background-size: 64px 32px;
+  mask-image: radial-gradient(ellipse at center, black 15%, transparent 80%);
+}
+
+@keyframes lw-abyss-drift {
+  0% {
+    filter: hue-rotate(0deg) saturate(1);
+    transform: scale(1);
+  }
+  100% {
+    filter: hue-rotate(-8deg) saturate(1.12);
+    transform: scale(1.03);
+  }
+}
+
+.lw-backdrop-veil {
+  background: radial-gradient(
+    circle at 50% 40%,
+    light-dark(rgba(244, 248, 247, 0.18), rgba(4, 9, 14, 0.22)) 0%,
+    light-dark(rgba(235, 242, 240, 0.56), rgba(4, 8, 12, 0.62)) 100%
+  );
+}
+
+/* Imperial Dragon Seal Stamp (印章) */
+.lw-seal-stamp {
+  background: var(--lw-seal-bg);
+  color: #fff5f5;
+  border: 1px solid var(--lw-seal-border);
+  box-shadow: 0 0 16px var(--lw-accent-glow);
+}
+
+/* Translucent Palace Glass Panels */
+.lw-glass {
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+
+/* Imperial Gold & Jade Hairline Bar */
+.lw-imperial-bar {
+  border-bottom: 1px solid var(--lw-border);
+  box-shadow:
+    inset 0 -1px 0 color-mix(in srgb, var(--lw-amber) 24%, transparent),
+    0 4px 20px rgba(0, 0, 0, 0.25);
+}
+
+/* Themeable UI Buttons & Window Chrome */
+.lw-btn-theme {
+  background: var(--lw-btn-bg);
+  color: var(--lw-btn-text);
+  border: 1px solid var(--lw-border);
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 100ms ease;
+}
+
+.lw-btn-theme:hover:not(:disabled) {
+  background: var(--lw-btn-hover);
+  border-color: var(--lw-jade);
+  box-shadow: 0 0 12px var(--lw-accent-glow);
+}
+
+.lw-btn-theme:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.lw-btn-amber {
+  background: color-mix(in srgb, var(--lw-amber) 18%, var(--lw-btn-bg));
+  color: var(--lw-amber);
+  border: 1px solid color-mix(in srgb, var(--lw-amber) 48%, transparent);
+  font-weight: 600;
+  transition: all 140ms ease;
+}
+
+.lw-btn-amber:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lw-amber) 28%, var(--lw-btn-bg));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--lw-amber) 35%, transparent);
+}
+
+.lw-win-btn {
+  background: var(--lw-win-btn-bg);
+  color: var(--lw-muted);
+}
+
+.lw-win-btn:hover {
+  background: var(--lw-win-btn-hover);
+  color: var(--lw-text);
+}
+
+.lw-win-close:hover {
+  background: var(--lw-win-close-hover);
+  color: #ffffff;
+}
+
+/* Imperial Corner Ornamentation for Modals & Hero Cards */
+.lw-corner-ornament {
+  background-image:
+    linear-gradient(to right, var(--lw-amber), var(--lw-amber)),
+    linear-gradient(to bottom, var(--lw-amber), var(--lw-amber)),
+    linear-gradient(to left, var(--lw-jade), var(--lw-jade)),
+    linear-gradient(to top, var(--lw-jade), var(--lw-jade));
+  background-repeat: no-repeat;
+  background-size: 16px 2px, 2px 16px, 16px 2px, 2px 16px;
+  background-position: top left, top left, bottom right, bottom right;
+}
+
+/* Application Menu Bar Popovers (Anchored & Themeable) */
+.lw-menu-popover {
+  background: var(--lw-menu-bg);
+  color: var(--lw-text);
+  border: 1px solid var(--lw-menu-border);
+  border-radius: var(--lw-radius);
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.55), 0 0 24px var(--lw-accent-glow);
+  backdrop-filter: blur(18px);
+}
+
+@supports (position-area: block-end) {
+  .lw-menu-popover {
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    inset: auto;
+    margin: 4px 0 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [role="menubar"]:has(> [popover]:popover-open) > [popover] {
+    transition: none;
+  }
+
+  .lw-menu-popover {
+    opacity: 0;
+    translate: 0 -4px;
+    transition: opacity, translate, display, overlay;
+    transition-duration: 0.14s;
+    transition-behavior: allow-discrete;
+  }
+
+  .lw-menu-popover:popover-open {
+    opacity: 1;
+    translate: 0 0;
+    transition-duration: 0.1s;
+    @starting-style {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+}
+
+.lw-menu-item {
+  color: var(--lw-text);
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.lw-menu-item:hover,
+.lw-menu-item:focus-visible {
+  background: var(--lw-menu-hover);
+  color: var(--lw-jade);
+  outline: none;
+}
+
+/* Scrollbar theming (standard + fallback) */
+.lw-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .lw-scroll {
+    scrollbar-width: auto;
+  }
+  .lw-scroll::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .lw-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 5px;
+  }
+  .lw-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Native top-layer modal dialog styling & scroll containment */
+dialog:modal {
+  overscroll-behavior: contain;
+  border: 1px solid var(--lw-menu-border);
+  background: var(--lw-bg-panel);
+  backdrop-filter: blur(20px);
+  color: var(--lw-text);
+  border-radius: var(--lw-radius);
+  padding: 0;
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.68), 0 0 36px var(--lw-accent-glow);
+}
+
+dialog::backdrop {
+  background-color: rgba(3, 7, 12, 0.72);
+  backdrop-filter: blur(5px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* CodeMirror 6 container sizing */
+.cm-editor {
+  height: 100% !important;
+  background-color: var(--lw-bg-void) !important;
+  color: var(--lw-text) !important;
+  font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace !important;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.cm-scroller {
+  overflow: auto !important;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+.cm-gutters {
+  background-color: var(--lw-bg-panel) !important;
+  color: var(--lw-muted) !important;
+  border-right: 1px solid var(--lw-border) !important;
+  padding-right: 4px;
+}
+
+.cm-activeLineGutter {
+  background-color: color-mix(in srgb, var(--lw-amber) 16%, transparent) !important;
+  color: var(--lw-amber) !important;
+}
+
+.cm-activeLine {
+  background-color: color-mix(in srgb, var(--lw-jade) 7%, transparent) !important;
+}
+
+.cm-cursor,
+.cm-dropCursor {
+  border-left-color: var(--lw-amber) !important;
+  border-left-width: 2px !important;
+}
+
+.cm-selectionBackground,
+::selection {
+  background-color: color-mix(in srgb, var(--lw-jade) 24%, transparent) !important;
+}

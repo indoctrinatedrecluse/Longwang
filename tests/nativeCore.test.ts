@@ -1,0 +1,244 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+	NativeConPty,
+	NativePieceTable,
+	evalWren,
+	getCoreVersion,
+	getCppOutline,
+	listWorkspaceFiles,
+	searchWorkspace,
+} from "../src/bun/nativeCore";
+import {
+	findCompanionHeaderOrSource,
+	findCppSymbolLocations,
+	parseCompilerDiagnostics,
+} from "../src/bun/cppIde";
+import { ExtensionManager } from "../src/bun/extensionManager";
+import { SqliteStore } from "../src/bun/sqliteStore";
+import { ThemeManager } from "../src/bun/themeManager";
+import { extractChangelogForVersion } from "../scripts/extract-changelog";
+import { compareSemver, normalizeVersion } from "../src/bun/updater";
+import { LoroBufferManager } from "../src/mainview/lib/loroBuffer";
+
+describe("Longwang C++23 nativeCore FFI", () => {
+	test("reports C++23 core version", () => {
+		expect(getCoreVersion()).toContain("longwang_core");
+	});
+
+	test("PieceTable supports incremental insert, erase, and stats", () => {
+		const pt = NativePieceTable.fromText("hello\nworld");
+		expect(pt.stats().lines).toBe(2);
+		expect(pt.insert(6, "dragon ")).toBe(true);
+		expect(pt.getAllText()).toBe("hello\ndragon world");
+		expect(pt.erase(0, 6)).toBe(true);
+		expect(pt.getAllText()).toBe("dragon world");
+		expect(pt.stats().pieces).toBeGreaterThanOrEqual(1);
+		pt.destroy();
+	});
+
+	test("Wren 0.4.0 VM transforms active buffer text", () => {
+		const res = evalWren(
+			`System.print("Count: %(Editor.lineCount)")\nEditor.replaceAll("sea", "ocean")`,
+			"deep sea\nblue sea",
+		);
+		expect(res.ok).toBe(true);
+		expect(res.output).toContain("Count: 2");
+		expect(res.hasTransform).toBe(true);
+		expect(res.transformedText).toBe("deep ocean\nblue ocean");
+	});
+
+	test("Multi-threaded workspace search finds native C++23 files", () => {
+		const root = resolve(process.cwd());
+		const files = listWorkspaceFiles(root, 500);
+		expect(files.some((f) => f.endsWith("longwang_core.h"))).toBe(true);
+
+		const result = searchWorkspace(root, "lw_wren_eval", true, false, 50);
+		expect(result.filesScanned).toBeGreaterThan(0);
+		expect(result.matchesTotal).toBeGreaterThan(0);
+		expect(
+			result.matches.some((m) => m.path.includes("longwang_core")),
+		).toBe(true);
+	});
+
+	test("ConPTY spawns and executes commands", async () => {
+		const pty = NativeConPty.spawn(
+			process.cwd(),
+			80,
+			24,
+			"cmd.exe /c echo LONGWANG_PTY_OK",
+		);
+		let out = "";
+		for (let i = 0; i < 30; i++) {
+			await new Promise((r) => setTimeout(r, 50));
+			out += pty.read();
+			if (out.includes("LONGWANG_PTY_OK")) break;
+		}
+		pty.destroy();
+		expect(out).toContain("LONGWANG_PTY_OK");
+	});
+});
+
+describe("Longwang SQLite store & Loro CRDT", () => {
+	test("persists workspaces, CRDT snapshots, and Wren presets", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-db-"));
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dir);
+			store.recordWorkspace("D:/Projects/Longwang");
+			expect(store.getRecentWorkspaces()).toContain("D:/Projects/Longwang");
+
+			const snaps = store.saveCrdtSnapshot(
+				"test.ts",
+				"checkpoint-1",
+				Buffer.from("loro-bytes").toString("base64"),
+			);
+			expect(snaps.length).toBe(1);
+			expect(snaps[0].label).toBe("checkpoint-1");
+
+			const presets = store.listWrenPresets();
+			expect(presets.length).toBeGreaterThanOrEqual(4);
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {
+				// Windows WAL file handle release can lag by a few ms
+			}
+		}
+	});
+
+	test("LoroBufferManager exports and restores snapshots", () => {
+		const mgr = new LoroBufferManager();
+		mgr.initDocument("demo.ts", "const x = 1;");
+		const snap1 = mgr.exportSnapshotBase64("demo.ts");
+		mgr.applyChange("demo.ts", 10, 1, "42");
+		expect(mgr.getOrInit("demo.ts").doc.getText("content").toString()).toBe(
+			"const x = 42;",
+		);
+		const restored = mgr.restoreFromSnapshotBase64("demo.ts", snap1);
+		expect(restored.text).toBe("const x = 1;");
+	});
+});
+
+describe("Longwang C/C++ IDE tooling", () => {
+	test("extracts C++23 #includes, classes, and functions via FFI", () => {
+		const outline = getCppOutline(`#include <vector>\n#include "piece_table.hpp"\nnamespace lw {\nstruct Blade {\n  void strike(int power) {}\n};\n}\n`);
+		expect(outline.includes.length).toBe(2);
+		expect(outline.includes[0].header).toBe("vector");
+		expect(outline.symbols.some((s) => s.name === "Blade" && s.kind === "struct")).toBe(true);
+		expect(outline.symbols.some((s) => s.name === "strike" && s.kind === "function")).toBe(true);
+	});
+
+	test("parses MSVC and Clang compiler diagnostics", () => {
+		const msvcOut = `D:\\Projects\\Longwang\\native\\src\\main.cpp(12,5): error C2065: 'foo': undeclared identifier`;
+		const diags = parseCompilerDiagnostics(msvcOut, "D:\\Projects\\Longwang");
+		expect(diags.length).toBe(1);
+		expect(diags[0].line).toBe(12);
+		expect(diags[0].col).toBe(5);
+		expect(diags[0].severity).toBe("error");
+		expect(diags[0].message).toContain("C2065");
+	});
+
+	test("resolves companion header/source file", () => {
+		const root = resolve(process.cwd());
+		const header = resolve(root, "native/src/piece_table.hpp");
+		const companion = findCompanionHeaderOrSource(header, root);
+		expect(companion).toBe(resolve(root, "native/src/piece_table.cpp"));
+	});
+
+	test("finds C++23 symbol definitions across workspace", () => {
+		const root = resolve(process.cwd());
+		const locs = findCppSymbolLocations(root, "PieceTable");
+		expect(locs.length).toBeGreaterThan(0);
+		expect(locs.some((l) => l.relPath.includes("piece_table.hpp"))).toBe(true);
+	});
+});
+
+describe("Longwang Extension Manager & Theme Manager", () => {
+	test("loads built-in packs, native DLL extension, and creates .lwext pack", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-ext-"));
+		const dbDir = join(dir, "db");
+		const extDir = join(dir, "exts");
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dbDir);
+			const mgr = new ExtensionManager(store, extDir);
+			const scanned = mgr.scanAll(resolve(process.cwd()));
+			expect(
+				scanned.extensions.some((e) => e.id === "longwang.cpp-dragon-kiln"),
+			).toBe(true);
+			expect(
+				scanned.extensions.some((e) => e.id === "native.dragon-cpp-auditor"),
+			).toBe(true);
+
+			const dllRun = mgr.runExtension(
+				"native.dragon-cpp-auditor",
+				"#pragma once\n#include <vector>\nint main() { if (true) return 0; }\n",
+			);
+			expect(dllRun.ok).toBe(true);
+			expect(dllRun.output).toContain("#pragma once guard: present");
+
+			const created = mgr.createSampleLwextPack("Abyssal Guard");
+			expect(created.ok).toBe(true);
+			expect(
+				created.extensions.some((e) => e.id === "user.abyssal-guard"),
+			).toBe(true);
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+
+	test("lists built-in .lwtheme presets and saves custom .lwtheme", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-thm-"));
+		const dbDir = join(dir, "db");
+		const themesDir = join(dir, "themes");
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dbDir);
+			const mgr = new ThemeManager(store, themesDir);
+			const initial = mgr.listThemes();
+			expect(initial.themes.length).toBeGreaterThanOrEqual(4);
+
+			const base = initial.themes[0];
+			const saved = mgr.saveCustomTheme({
+				...base,
+				id: "jade-forge-custom",
+				name: "Jade Forge Custom",
+			});
+			expect(saved.ok).toBe(true);
+			expect(saved.activeThemeId).toBe("jade-forge-custom");
+			expect(saved.themes.some((t) => t.id === "jade-forge-custom")).toBe(true);
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+});
+
+describe("Longwang Auto-Updater & Changelog Extractor", () => {
+	test("compares semantic versions accurately", () => {
+		expect(normalizeVersion("v0.2.0")).toBe("0.2.0");
+		expect(compareSemver("v0.2.0", "0.1.0")).toBeGreaterThan(0);
+		expect(compareSemver("0.1.0", "v0.1.0")).toBe(0);
+		expect(compareSemver("0.1.0", "0.1.1")).toBeLessThan(0);
+	});
+
+	test("extracts ONLY the requested version notes from CHANGELOG.md", () => {
+		const sample = `# Changelog\n\n## [0.2.0] - 2026-12-10\n- Newer feature\n\n## [0.1.0] - 2026-12-01\n### Added\n- Initial release\n`;
+		const v1 = extractChangelogForVersion(sample, "v0.1.0");
+		expect(v1).toContain("Initial release");
+		expect(v1).not.toContain("Newer feature");
+
+		const v2 = extractChangelogForVersion(sample, "v0.2.0");
+		expect(v2).toContain("Newer feature");
+		expect(v2).not.toContain("Initial release");
+	});
+});

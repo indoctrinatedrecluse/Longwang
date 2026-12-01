@@ -1,0 +1,213 @@
+import {
+	Blocks,
+	Cpu,
+	Play,
+	Plus,
+	RefreshCw,
+	TerminalSquare,
+} from "lucide-solid";
+import { For, Show, createSignal } from "solid-js";
+import type {
+	ExtensionLogEntry,
+	LongwangExtensionRecord,
+} from "../../shared/extensionTypes";
+
+export interface ExtensionsPanelProps {
+	extensions: LongwangExtensionRecord[];
+	logs: ExtensionLogEntry[];
+	userExtDir: string;
+	onToggle: (id: string, enabled: boolean) => Promise<void>;
+	onRun: (id: string) => Promise<{ ok: boolean; output: string }>;
+	onCreateSample: (name: string) => Promise<void>;
+	onRescan: () => Promise<void>;
+}
+
+export default function ExtensionsPanel(props: ExtensionsPanelProps) {
+	const [packName, setPackName] = createSignal("");
+	const [runOutput, setRunOutput] = createSignal<string | null>(null);
+	const [showLogs, setShowLogs] = createSignal(true);
+
+	async function handleCreatePack(e: Event) {
+		e.preventDefault();
+		const name = packName().trim() || "Dragon Custom Pack";
+		await props.onCreateSample(name);
+		setPackName("");
+	}
+
+	async function handleRun(id: string) {
+		const res = await props.onRun(id);
+		setRunOutput(res.output || (res.ok ? "Executed." : "Failed."));
+	}
+
+	return (
+		<div class="flex flex-col h-full min-h-0">
+			<div class="p-3 border-b border-[var(--lw-border)] space-y-2">
+				<div class="flex items-center justify-between">
+					<div>
+						<div class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
+							Extension Manager
+						</div>
+						<div class="text-[11px] text-[var(--lw-muted)]">
+							.lwext Packs & Native .dll Plugins
+						</div>
+					</div>
+					<button
+						type="button"
+						title="Rescan Extensions"
+						onClick={() => void props.onRescan()}
+						class="p-1.5 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+					>
+						<RefreshCw class="w-3.5 h-3.5" />
+					</button>
+				</div>
+
+				<form onSubmit={handleCreatePack} class="flex gap-1.5">
+					<input
+						type="text"
+						value={packName()}
+						onInput={(e) => setPackName(e.currentTarget.value)}
+						placeholder="New .lwext pack name..."
+						aria-label="New .lwext extension pack name"
+						class="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+					/>
+					<button
+						type="submit"
+						class="px-2 py-1 text-xs rounded bg-[var(--lw-jade)] text-[#041014] font-semibold flex items-center gap-1 shrink-0"
+					>
+						<Plus class="w-3 h-3" />
+						.lwext
+					</button>
+				</form>
+				<Show when={props.userExtDir}>
+					<div
+						class="text-[10px] font-mono-code text-[var(--lw-muted)] truncate"
+						title={props.userExtDir}
+					>
+						Dir: {props.userExtDir}
+					</div>
+				</Show>
+			</div>
+
+			<div class="flex-1 overflow-y-auto lw-scroll p-2 space-y-2">
+				<For each={props.extensions}>
+					{(ext) => {
+						const runnable =
+							ext.kind === "native-dll" ||
+							(ext.contributions?.commands?.length ?? 0) > 0;
+						return (
+							<div class="p-2.5 rounded-lg border border-[var(--lw-border)] bg-[var(--lw-bg-void)] space-y-1.5">
+								<div class="flex items-start justify-between gap-2">
+									<div class="min-w-0">
+										<div class="flex items-center gap-1.5">
+											<Show
+												when={ext.kind === "native-dll"}
+												fallback={<Blocks class="w-3.5 h-3.5 text-[var(--lw-jade)] shrink-0" />}
+											>
+												<Cpu class="w-3.5 h-3.5 text-[var(--lw-amber)] shrink-0" />
+											</Show>
+											<span class="text-xs font-semibold truncate">{ext.name}</span>
+										</div>
+										<div class="text-[10px] font-mono-code text-[var(--lw-muted)]">
+											{ext.kind} · v{ext.version} · {ext.status}
+										</div>
+									</div>
+
+									<input
+										type="checkbox"
+										checked={ext.enabled}
+										disabled={ext.status === "error"}
+										aria-label={`Toggle ${ext.name}`}
+										onChange={(e) =>
+											void props.onToggle(ext.id, e.currentTarget.checked)
+										}
+										class="mt-0.5 cursor-pointer"
+									/>
+								</div>
+
+								<p class="text-[11px] text-[var(--lw-muted)] leading-snug">
+									{ext.description}
+								</p>
+
+								<Show when={ext.error}>
+									<div class="text-[10px] font-mono-code text-rose-400">
+										{ext.error}
+									</div>
+								</Show>
+
+								<div class="flex items-center justify-between gap-2 pt-0.5">
+									<div class="flex flex-wrap gap-1">
+										<For each={ext.capabilities.slice(0, 3)}>
+											{(cap) => (
+												<span class="px-1.5 py-0.5 text-[9px] font-mono-code rounded border border-[var(--lw-border)] text-[var(--lw-muted)]">
+													{cap}
+												</span>
+											)}
+										</For>
+									</div>
+									<Show when={runnable && ext.enabled}>
+										<button
+											type="button"
+											onClick={() => void handleRun(ext.id)}
+											class="px-2 py-0.5 text-[11px] rounded bg-[color-mix(in_srgb,var(--lw-amber)_16%,transparent)] border border-[color-mix(in_srgb,var(--lw-amber)_40%,transparent)] text-[var(--lw-amber)] flex items-center gap-1 shrink-0"
+										>
+											<Play class="w-2.5 h-2.5" />
+											Run
+										</button>
+									</Show>
+								</div>
+							</div>
+						);
+					}}
+				</For>
+
+				<Show when={runOutput()}>
+					{(out) => (
+						<pre class="p-2 rounded border border-[var(--lw-jade)]/40 bg-[var(--lw-bg-void)] text-[10.5px] font-mono-code whitespace-pre-wrap text-[var(--lw-jade)]">
+							{out()}
+						</pre>
+					)}
+				</Show>
+			</div>
+
+			{/* Extension Activity Log */}
+			<div class="border-t border-[var(--lw-border)] bg-[var(--lw-bg-void)]">
+				<button
+					type="button"
+					onClick={() => setShowLogs((v) => !v)}
+					class="w-full px-3 py-1.5 flex items-center justify-between text-[10px] uppercase tracking-wider text-[var(--lw-muted)] font-semibold hover:text-[var(--lw-text)]"
+				>
+					<span class="flex items-center gap-1.5">
+						<TerminalSquare class="w-3 h-3 text-[var(--lw-jade)]" />
+						Extension Log ({props.logs.length})
+					</span>
+					<span>{showLogs() ? "Hide" : "Show"}</span>
+				</button>
+				<Show when={showLogs()}>
+					<div class="max-h-32 overflow-y-auto lw-scroll px-2.5 pb-2 space-y-1 text-[10px] font-mono-code">
+						<For each={props.logs.slice(0, 25)}>
+							{(entry) => (
+								<div class="flex items-start gap-1.5 leading-tight">
+									<span
+										class={
+											entry.level === "error"
+												? "text-rose-400"
+												: "text-[var(--lw-jade)]"
+										}
+									>
+										[{entry.level}]
+									</span>
+									<span class="text-[var(--lw-muted)] shrink-0">
+										{entry.extensionId}:
+									</span>
+									<span class="text-[var(--lw-text)] break-words">
+										{entry.message}
+									</span>
+								</div>
+							)}
+						</For>
+					</div>
+				</Show>
+			</div>
+		</div>
+	);
+}

@@ -1,0 +1,385 @@
+import {
+	autocompletion,
+	closeBrackets,
+	closeBracketsKeymap,
+	completionKeymap,
+	snippetCompletion,
+	type Completion,
+	type CompletionContext,
+} from "@codemirror/autocomplete";
+import {
+	defaultKeymap,
+	history,
+	historyKeymap,
+	indentWithTab,
+} from "@codemirror/commands";
+import {
+	bracketMatching,
+	foldGutter,
+	foldKeymap,
+	indentOnInput,
+} from "@codemirror/language";
+import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
+import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { Compartment, EditorState } from "@codemirror/state";
+import {
+	EditorView,
+	drawSelection,
+	dropCursor,
+	highlightActiveLine,
+	highlightActiveLineGutter,
+	hoverTooltip,
+	keymap,
+	lineNumbers,
+	rectangularSelection,
+} from "@codemirror/view";
+import { createEffect, onCleanup, onMount } from "solid-js";
+import type { LongwangExtensionRecord } from "../../shared/extensionTypes";
+import type { LspDiagnostic } from "../../shared/rpcSchema";
+import type { LongwangTheme } from "../../shared/themeTypes";
+import { abyssalHighlightStyle, resolveLanguage } from "../lib/cmLanguage";
+import { hostRpc } from "../lib/rpcClient";
+import { buildSyntaxExtension } from "../lib/themeEngine";
+
+export interface IncrementalChange {
+	bytePos: number;
+	byteDeleteLen: number;
+	charPos: number;
+	charDeleteLen: number;
+	insertText: string;
+}
+
+export interface CodeMirrorPaneProps {
+	filePath: string;
+	initialText: string;
+	externalVersion: number;
+	externalText: string;
+	diagnostics: LspDiagnostic[];
+	activeTheme: LongwangTheme | null;
+	extensions: LongwangExtensionRecord[];
+	wordWrap: boolean;
+	fontSize: number;
+	jumpToLine?: { line: number; col: number; nonce: number } | null;
+	onBufferChange: (
+		filePath: string,
+		fullText: string,
+		changes: IncrementalChange[],
+	) => void;
+	onCursorChange: (line: number, col: number, selectionLen: number) => void;
+	onSaveRequest: () => void;
+	onGoToDefinition?: (symbol: string) => void;
+}
+
+const encoder = new TextEncoder();
+
+function utf8ByteLength(str: string): number {
+	return encoder.encode(str).byteLength;
+}
+
+export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
+	let hostEl!: HTMLDivElement;
+	let view: EditorView | undefined;
+	const languageCompartment = new Compartment();
+	const syntaxCompartment = new Compartment();
+	const wrapCompartment = new Compartment();
+	const fontCompartment = new Compartment();
+
+	let currentPath = "";
+	let lastExternalVersion = -1;
+	let suppressUpdate = false;
+
+	function getSnippetCompletions(languageId: string): Completion[] {
+		const activeExts = props.extensions.filter((e) => e.enabled);
+		const out: Completion[] = [];
+		for (const ext of activeExts) {
+			for (const snip of ext.contributions?.snippets ?? []) {
+				if (snip.languages.includes(languageId)) {
+					out.push(
+						snippetCompletion(snip.body, {
+							label: snip.label,
+							detail: snip.detail,
+							type: "snippet",
+						}),
+					);
+				}
+			}
+		}
+		return out;
+	}
+
+	const completionSource = async (context: CompletionContext) => {
+		const word = context.matchBefore(/[\w$.-]+/);
+		if (!word && !context.explicit) return null;
+
+		const lang = resolveLanguage(props.filePath).languageId;
+		const lineInfo = context.state.doc.lineAt(context.pos);
+		const [{ items }, snippets] = await Promise.all([
+			hostRpc.lspCompletion({
+				languageId: lang,
+				filePath: props.filePath,
+				line: lineInfo.number - 1,
+				character: context.pos - lineInfo.from,
+			}),
+			Promise.resolve(getSnippetCompletions(lang)),
+		]);
+
+		const lspOptions: Completion[] = items.map((item) => ({
+			label: item.label,
+			detail: item.detail,
+			apply: item.insertText ?? item.label,
+		}));
+
+		const merged = [...snippets, ...lspOptions];
+		if (!merged.length) return null;
+		return {
+			from: word ? word.from : context.pos,
+			options: merged,
+		};
+	};
+
+	const lspHover = hoverTooltip(async (editorView, pos) => {
+		const lang = resolveLanguage(props.filePath).languageId;
+		const lineInfo = editorView.state.doc.lineAt(pos);
+		const { markdown: md } = await hostRpc.lspHover({
+			languageId: lang,
+			filePath: props.filePath,
+			line: lineInfo.number - 1,
+			character: pos - lineInfo.from,
+		});
+		if (!md) return null;
+		return {
+			pos,
+			above: true,
+			create() {
+				const dom = document.createElement("div");
+				dom.className =
+					"max-w-md px-3 py-2 text-xs font-mono-code rounded-md border border-[var(--lw-border)] bg-[var(--lw-bg-panel)] text-[var(--lw-text)] shadow-xl whitespace-pre-wrap";
+				dom.textContent = md;
+				return { dom };
+			},
+		};
+	});
+
+	function createFontTheme(px: number) {
+		return EditorView.theme({
+			"&": { fontSize: `${px}px` },
+		});
+	}
+
+	function triggerGoToDefinition(editorView: EditorView): boolean {
+		if (!props.onGoToDefinition) return false;
+		const pos = editorView.state.selection.main.head;
+		const range = editorView.state.wordAt(pos);
+		if (!range) return false;
+		const word = editorView.state.doc.sliceString(range.from, range.to);
+		if (word) {
+			props.onGoToDefinition(word);
+			return true;
+		}
+		return false;
+	}
+
+	function createStateForFile(filePath: string, text: string): EditorState {
+		const lang = resolveLanguage(filePath);
+		const syntaxExt = props.activeTheme
+			? buildSyntaxExtension(props.activeTheme)
+			: abyssalHighlightStyle;
+
+		return EditorState.create({
+			doc: text,
+			extensions: [
+				lineNumbers(),
+				highlightActiveLineGutter(),
+				foldGutter(),
+				drawSelection(),
+				dropCursor(),
+				EditorState.allowMultipleSelections.of(true),
+				indentOnInput(),
+				bracketMatching(),
+				closeBrackets(),
+				rectangularSelection(),
+				highlightActiveLine(),
+				highlightSelectionMatches(),
+				history(),
+				lintGutter(),
+				syntaxCompartment.of(syntaxExt),
+				languageCompartment.of(lang.extension),
+				wrapCompartment.of(props.wordWrap ? EditorView.lineWrapping : []),
+				fontCompartment.of(createFontTheme(props.fontSize)),
+				autocompletion({
+					override: [completionSource],
+				}),
+				lspHover,
+				keymap.of([
+					...closeBracketsKeymap,
+					...defaultKeymap,
+					...searchKeymap,
+					...historyKeymap,
+					...foldKeymap,
+					...completionKeymap,
+					indentWithTab,
+					{
+						key: "Mod-s",
+						run: () => {
+							props.onSaveRequest();
+							return true;
+						},
+					},
+					{
+						key: "F12",
+						run: triggerGoToDefinition,
+					},
+				]),
+				EditorView.updateListener.of((update) => {
+					if (update.selectionSet || update.docChanged) {
+						const mainSel = update.state.selection.main;
+						const line = update.state.doc.lineAt(mainSel.head);
+						props.onCursorChange(
+							line.number,
+							mainSel.head - line.from + 1,
+							Math.abs(mainSel.to - mainSel.from),
+						);
+					}
+					if (update.docChanged && !suppressUpdate) {
+						const changes: IncrementalChange[] = [];
+						const runningDoc = update.startState.doc;
+						update.changes.iterChanges((fromA, toA, fromB, _toB, inserted) => {
+							const bytePos = utf8ByteLength(
+								runningDoc.sliceString(0, fromA),
+							);
+							const byteDeleteLen = utf8ByteLength(
+								runningDoc.sliceString(fromA, toA),
+							);
+							const insertText = inserted.toString();
+							changes.push({
+								bytePos,
+								byteDeleteLen,
+								charPos: fromB,
+								charDeleteLen: toA - fromA,
+								insertText,
+							});
+						});
+						props.onBufferChange(
+							props.filePath,
+							update.state.doc.toString(),
+							changes,
+						);
+					}
+				}),
+			],
+		});
+	}
+
+	onMount(() => {
+		currentPath = props.filePath;
+		lastExternalVersion = props.externalVersion;
+		view = new EditorView({
+			state: createStateForFile(props.filePath, props.initialText),
+			parent: hostEl,
+		});
+	});
+
+	onCleanup(() => {
+		view?.destroy();
+		view = undefined;
+	});
+
+	createEffect(() => {
+		const path = props.filePath;
+		const text = props.initialText;
+		if (!view) return;
+		if (path !== currentPath) {
+			currentPath = path;
+			lastExternalVersion = props.externalVersion;
+			suppressUpdate = true;
+			view.setState(createStateForFile(path, text));
+			suppressUpdate = false;
+		}
+	});
+
+	createEffect(() => {
+		const extVer = props.externalVersion;
+		const extText = props.externalText;
+		if (!view) return;
+		if (extVer !== lastExternalVersion && props.filePath === currentPath) {
+			lastExternalVersion = extVer;
+			const current = view.state.doc.toString();
+			if (current !== extText) {
+				suppressUpdate = true;
+				view.dispatch({
+					changes: { from: 0, to: current.length, insert: extText },
+				});
+				suppressUpdate = false;
+			}
+		}
+	});
+
+	createEffect(() => {
+		const theme = props.activeTheme;
+		if (!view || !theme) return;
+		view.dispatch({
+			effects: syntaxCompartment.reconfigure(buildSyntaxExtension(theme)),
+		});
+	});
+
+	createEffect(() => {
+		const wrap = props.wordWrap;
+		if (!view) return;
+		view.dispatch({
+			effects: wrapCompartment.reconfigure(
+				wrap ? EditorView.lineWrapping : [],
+			),
+		});
+	});
+
+	createEffect(() => {
+		const sz = props.fontSize;
+		if (!view) return;
+		view.dispatch({
+			effects: fontCompartment.reconfigure(createFontTheme(sz)),
+		});
+	});
+
+	createEffect(() => {
+		const diags = props.diagnostics;
+		if (!view) return;
+		const doc = view.state.doc;
+		const mapped: Diagnostic[] = [];
+		for (const d of diags) {
+			const startLine = Math.min(Math.max(1, d.line + 1), doc.lines);
+			const endLine = Math.min(Math.max(1, d.endLine + 1), doc.lines);
+			const fromLine = doc.line(startLine);
+			const toLine = doc.line(endLine);
+			const from = Math.min(fromLine.from + d.col, fromLine.to);
+			const to = Math.max(from, Math.min(toLine.from + d.endCol, toLine.to));
+			mapped.push({
+				from,
+				to,
+				severity:
+					d.severity === "error"
+						? "error"
+						: d.severity === "warning"
+							? "warning"
+							: "info",
+				message: d.source ? `[${d.source}] ${d.message}` : d.message,
+			});
+		}
+		view.dispatch(setDiagnostics(view.state, mapped));
+	});
+
+	createEffect(() => {
+		const jump = props.jumpToLine;
+		if (!jump || !view) return;
+		const doc = view.state.doc;
+		const lineNum = Math.min(Math.max(1, jump.line), doc.lines);
+		const line = doc.line(lineNum);
+		const pos = Math.min(line.from + Math.max(0, jump.col - 1), line.to);
+		view.dispatch({
+			selection: { anchor: pos },
+			effects: EditorView.scrollIntoView(pos, { y: "center" }),
+		});
+		view.focus();
+	});
+
+	return <div ref={hostEl} class="h-full w-full overflow-hidden" />;
+}

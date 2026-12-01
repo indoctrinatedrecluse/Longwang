@@ -1,0 +1,244 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { CrdtSnapshotRecord, WrenPreset } from "../shared/rpcSchema";
+
+const DEFAULT_WREN_PRESETS: WrenPreset[] = [
+	{
+		id: "dragon-banner",
+		name: "Dragon Metrics & Summary",
+		description: "Inspect line count, byte size, and TODO/FIXME markers via Wren",
+		script: `var lines = Editor.lines
+var todos = 0
+for (line in lines) {
+  if (line.contains("TODO") || line.contains("FIXME")) todos = todos + 1
+}
+System.print("Longwang Wren Inspector")
+System.print("Lines: %(Editor.lineCount) | Bytes: %(Editor.length)")
+System.print("Markers (TODO/FIXME): %(todos)")`,
+	},
+	{
+		id: "trim-trailing-spaces",
+		name: "Trim Trailing Whitespace",
+		description: "Strip trailing spaces/tabs from every line in the active buffer",
+		script: `var updated = Editor.transformLines {|line, idx|
+  while (line.endsWith(" ") || line.endsWith("\\t")) {
+    line = line[0...-1]
+  }
+  return line
+}
+System.print("Trimmed %(Editor.lineCount) lines.")`,
+	},
+	{
+		id: "number-lines",
+		name: "Annotate Line Numbers",
+		description: "Prefix non-empty lines with 1-based line numbers (demo transform)",
+		script: `Editor.transformLines {|line, idx|
+  if (line.trim() == "") return line
+  return "%(idx + 1): %(line)"
+}
+System.print("Annotated %(Editor.lineCount) lines.")`,
+	},
+	{
+		id: "sort-unique-lines",
+		name: "Sort & Deduplicate Lines",
+		description: "Alphabetically sort lines and remove duplicates in Wren",
+		script: `var seen = {}
+var unique = []
+for (line in Editor.lines) {
+  if (!seen.containsKey(line)) {
+    seen[line] = true
+    unique.add(line)
+  }
+}
+unique.sort()
+Editor.setText(unique.join("\\n"))
+System.print("Kept %(unique.count) unique sorted lines.")`,
+	},
+];
+
+export class SqliteStore {
+	private db: Database;
+
+	constructor(dbDir = join(homedir(), ".longwang")) {
+		mkdirSync(dbDir, { recursive: true });
+		this.db = new Database(join(dbDir, "longwang.db"), { create: true });
+		this.migrate();
+	}
+
+	private migrate(): void {
+		this.db.run("PRAGMA journal_mode = WAL;");
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS workspaces (
+				path TEXT PRIMARY KEY,
+				last_opened_at TEXT NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS session_state (
+				key TEXT PRIMARY KEY,
+				value TEXT NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS crdt_snapshots (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				file_path TEXT NOT NULL,
+				label TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				bytes_length INTEGER NOT NULL,
+				snapshot_base64 TEXT NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE INDEX IF NOT EXISTS idx_crdt_file ON crdt_snapshots(file_path, id DESC);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS wren_presets (
+				id TEXT PRIMARY KEY,
+				name TEXT NOT NULL,
+				description TEXT NOT NULL,
+				script TEXT NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS extension_states (
+				id TEXT PRIMARY KEY,
+				enabled INTEGER NOT NULL,
+				updated_at TEXT NOT NULL
+			);
+		`);
+
+		const countRow = this.db
+			.query("SELECT COUNT(*) as c FROM wren_presets")
+			.get() as { c: number };
+		if (countRow.c === 0) {
+			const insert = this.db.prepare(
+				"INSERT INTO wren_presets (id, name, description, script) VALUES (?, ?, ?, ?)",
+			);
+			for (const p of DEFAULT_WREN_PRESETS) {
+				insert.run(p.id, p.name, p.description, p.script);
+			}
+		}
+	}
+
+	recordWorkspace(path: string): void {
+		this.db
+			.prepare(
+				"INSERT INTO workspaces (path, last_opened_at) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET last_opened_at = excluded.last_opened_at",
+			)
+			.run(path, new Date().toISOString());
+		this.setSession("workspaceRoot", path);
+	}
+
+	getRecentWorkspaces(limit = 8): string[] {
+		const rows = this.db
+			.query("SELECT path FROM workspaces ORDER BY last_opened_at DESC LIMIT ?")
+			.all(limit) as Array<{ path: string }>;
+		return rows.map((r) => r.path);
+	}
+
+	setSession(key: string, value: string): void {
+		this.db
+			.prepare(
+				"INSERT INTO session_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+			)
+			.run(key, value);
+	}
+
+	getSession(key: string): string | null {
+		const row = this.db
+			.query("SELECT value FROM session_state WHERE key = ?")
+			.get(key) as { value: string } | null;
+		return row?.value ?? null;
+	}
+
+	saveOpenTabs(openFiles: string[], activeFile: string | null): void {
+		this.setSession("openFiles", JSON.stringify(openFiles));
+		this.setSession("activeFile", activeFile ?? "");
+	}
+
+	getOpenTabs(): { openFiles: string[]; activeFile: string | null } {
+		const rawFiles = this.getSession("openFiles");
+		const active = this.getSession("activeFile");
+		let openFiles: string[] = [];
+		if (rawFiles) {
+			try {
+				const parsed = JSON.parse(rawFiles);
+				if (Array.isArray(parsed)) {
+					openFiles = parsed.filter((x) => typeof x === "string");
+				}
+			} catch {
+				openFiles = [];
+			}
+		}
+		return {
+			openFiles,
+			activeFile: active && active.length > 0 ? active : null,
+		};
+	}
+
+	saveCrdtSnapshot(
+		filePath: string,
+		label: string,
+		snapshotBase64: string,
+	): CrdtSnapshotRecord[] {
+		const bytesLength = Math.floor((snapshotBase64.length * 3) / 4);
+		this.db
+			.prepare(
+				"INSERT INTO crdt_snapshots (file_path, label, created_at, bytes_length, snapshot_base64) VALUES (?, ?, ?, ?, ?)",
+			)
+			.run(
+				filePath,
+				label,
+				new Date().toISOString(),
+				bytesLength,
+				snapshotBase64,
+			);
+		return this.listCrdtSnapshots(filePath);
+	}
+
+	listCrdtSnapshots(filePath: string, limit = 25): CrdtSnapshotRecord[] {
+		const rows = this.db
+			.query(
+				"SELECT id, file_path as filePath, label, created_at as createdAt, bytes_length as bytesLength, snapshot_base64 as snapshotBase64 FROM crdt_snapshots WHERE file_path = ? ORDER BY id DESC LIMIT ?",
+			)
+			.all(filePath, limit) as CrdtSnapshotRecord[];
+		return rows;
+	}
+
+	listWrenPresets(): WrenPreset[] {
+		return this.db
+			.query("SELECT id, name, description, script FROM wren_presets ORDER BY rowid ASC")
+			.all() as WrenPreset[];
+	}
+
+	saveWrenPreset(preset: WrenPreset): WrenPreset[] {
+		this.db
+			.prepare(
+				"INSERT INTO wren_presets (id, name, description, script) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, script = excluded.script",
+			)
+			.run(preset.id, preset.name, preset.description, preset.script);
+		return this.listWrenPresets();
+	}
+
+	getExtensionEnabled(id: string): boolean | null {
+		const row = this.db
+			.query("SELECT enabled FROM extension_states WHERE id = ?")
+			.get(id) as { enabled: number } | null;
+		return row ? row.enabled !== 0 : null;
+	}
+
+	setExtensionEnabled(id: string, enabled: boolean): void {
+		this.db
+			.prepare(
+				"INSERT INTO extension_states (id, enabled, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
+			)
+			.run(id, enabled ? 1 : 0, new Date().toISOString());
+	}
+
+	close(): void {
+		this.db.close(true);
+	}
+}
