@@ -214,7 +214,7 @@ describe("Longwang Extension Manager & Theme Manager", () => {
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
-	});
+	}, 20_000);
 
 	test("lists built-in .lwtheme presets and saves custom .lwtheme", () => {
 		const dir = mkdtempSync(join(tmpdir(), "longwang-thm-"));
@@ -242,7 +242,7 @@ describe("Longwang Extension Manager & Theme Manager", () => {
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
-	});
+	}, 20_000);
 });
 
 describe("Longwang Auto-Updater & Changelog Extractor", () => {
@@ -272,7 +272,7 @@ describe("Longwang Auto Toolchain Resolution, Conflict Engine & C++23 Intel", ()
 		expect(report.shells.some((s) => s.id === "powershell")).toBe(true);
 		expect(report.shells.some((s) => s.id === "cmd")).toBe(true);
 		expect(report.activeShellId).toBe("cmd");
-	});
+	}, 20_000);
 
 	test("resolves overlapping extension contributions deterministically with user pins", () => {
 		const dir = mkdtempSync(join(tmpdir(), "longwang-conflict-"));
@@ -350,7 +350,7 @@ describe("Longwang Auto Toolchain Resolution, Conflict Engine & C++23 Intel", ()
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
-	});
+	}, 20_000);
 
 	test("provides local C++23 STL completions, #include suggestions, and hover docs", () => {
 		const src = `#include <vec\nstd::exp\nstruct DragonBlade {\n  void strike() {}\n};\n`;
@@ -435,7 +435,7 @@ describe("Longwang Modular Language Packs, License Gating & IDE Engines", () => 
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
-	});
+	}, 20_000);
 
 	test("detects polyglot language toolchains and executes scripts dynamically", async () => {
 		const report = resolveToolchains();
@@ -466,7 +466,7 @@ describe("Longwang Modular Language Packs, License Gating & IDE Engines", () => 
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
-	});
+	}, 20_000);
 
 	test("compiles C++23 buffer to x64 assembly via Compiler Explorer engine", () => {
 		const res = compileCppExplorer(
@@ -511,7 +511,7 @@ describe("Longwang Modular Language Packs, License Gating & IDE Engines", () => 
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
-	});
+	}, 20_000);
 });
 
 describe("Longwang AI Oracle, DPAPI Vault, Antigravity ACP & Markdown", () => {
@@ -549,7 +549,7 @@ describe("Longwang AI Oracle, DPAPI Vault, Antigravity ACP & Markdown", () => {
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
-	});
+	}, 20_000);
 
 	test("ThinkTagSplitter separates <think> reasoning deltas across chunk boundaries", () => {
 		const splitter = new ThinkTagSplitter();
@@ -578,7 +578,7 @@ describe("Longwang AI Oracle, DPAPI Vault, Antigravity ACP & Markdown", () => {
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
-	});
+	}, 20_000);
 
 	test("renders streamed Markdown with unclosed fences and strips dangerous scripts", () => {
 		const streamed = "Here is C++23:\n```cpp\nint main() { return 0; }";

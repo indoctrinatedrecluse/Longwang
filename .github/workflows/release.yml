@@ -32,13 +32,13 @@ jobs:
       - name: Run TypeScript & Bun integration tests
         shell: pwsh
         run: |
+          powershell -ExecutionPolicy Bypass -File scripts/hutch.ps1 electrobun prepare
           bun x tsc --noEmit
           bun test
 
       - name: Build Vite frontend & Electrobun stable installer
         shell: pwsh
         run: |
-          powershell -ExecutionPolicy Bypass -File scripts/hutch.ps1 electrobun prepare
           bun x vite build
           powershell -ExecutionPolicy Bypass -File scripts/hutch.ps1 electrobun build --env=stable
 
