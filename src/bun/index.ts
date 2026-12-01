@@ -1,6 +1,5 @@
 import {
 	BrowserWindow,
-	Updater,
 	Utils,
 	defineElectrobunRPC,
 } from "electrobun/main";
@@ -1134,8 +1133,26 @@ const ptyPumpInterval = setInterval(() => {
 	}
 }, 16);
 
+function detectBuildChannel(): string {
+	const candidates = [
+		resolve(import.meta.dir, "../../version.json"),
+		resolve(dirname(process.execPath), "../Resources/version.json"),
+	];
+	for (const candidate of candidates) {
+		if (existsSync(candidate)) {
+			try {
+				const parsed = JSON.parse(readFileSync(candidate, "utf8")) as {
+					channel?: string;
+				};
+				if (parsed.channel) return parsed.channel;
+			} catch {}
+		}
+	}
+	return "stable";
+}
+
 async function getMainViewUrl(): Promise<string> {
-	const channel = await Updater.localInfo.channel();
+	const channel = detectBuildChannel();
 	if (channel === "dev") {
 		try {
 			await fetch(DEV_SERVER_URL, { method: "HEAD" });
