@@ -240,12 +240,20 @@ export default function AiChatPanel(props: AiChatPanelProps) {
 
 					<select
 						value={mode()}
+						title="Agent tool & shell execution permission mode"
 						onChange={(e) => setMode(e.currentTarget.value as AgentPermissionMode)}
-						class="px-2 py-1 rounded-[var(--lw-radius)] bg-[var(--lw-bg-panel)] border border-[var(--lw-border)] text-[11px]"
+						class="px-2 py-1 rounded-[var(--lw-radius)] border text-[11px]"
+						classList={{
+							"bg-rose-950/35 border-rose-500/60 text-rose-200": mode() === "yolo",
+							"bg-emerald-950/30 border-emerald-500/50 text-emerald-200": mode() === "read-only",
+							"bg-[var(--lw-bg-panel)] border-[var(--lw-border)]":
+								mode() !== "yolo" && mode() !== "read-only",
+						}}
 					>
-						<option value="write-allowed-cmd-ask">Write Auto · Cmd Ask</option>
-						<option value="yolo">YOLO / Turbo (All Auto)</option>
-						<option value="ask-all">Ask Everything</option>
+						<option value="write-allowed-cmd-ask">Mode: Default (Write Auto · Cmd Ask)</option>
+						<option value="ask-all">Mode: Ask Everything</option>
+						<option value="read-only">Mode: Read-Only (Inspect Only)</option>
+						<option value="yolo">Mode: YOLO (Auto All)</option>
 					</select>
 				</div>
 

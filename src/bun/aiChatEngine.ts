@@ -28,6 +28,30 @@ interface ActiveRun {
 	threadId: string;
 }
 
+export function evaluateToolPermissionPolicy(
+	mode: AgentPermissionMode,
+	kind: "write" | "command",
+): "allow" | "ask" | "deny" {
+	if (mode === "yolo") return "allow";
+	if (mode === "read-only") return "deny";
+	if (mode === "write-allowed-cmd-ask" && kind === "write") return "allow";
+	return "ask";
+}
+
+export function needsPostToolSynthesis(params: {
+	finishReason?: string | null;
+	hadToolCalls: boolean;
+	textSinceLastTool: string;
+	accumulatedText: string;
+	aborted?: boolean;
+}): boolean {
+	if (params.aborted) return false;
+	if (params.finishReason === "tool-calls" || params.finishReason === "length") return true;
+	if (params.hadToolCalls && params.textSinceLastTool.trim().length < 24) return true;
+	if (params.accumulatedText.trim().length === 0) return true;
+	return false;
+}
+
 const activeRuns = new Map<string, ActiveRun>();
 const pendingApprovals = new Map<string, (approved: boolean) => void>();
 
@@ -183,9 +207,22 @@ export async function runAiChatTurn(params: {
 	const toolCalls: AiToolCallRecord[] = [];
 	const writes: AiWriteRecord[] = [];
 	const commands: AiCommandRecord[] = [];
+	const toolFindings: Array<{ tool: string; args: string; summary: string }> = [];
+	let totalFindingChars = 0;
 	let accumulatedText = "";
 	let accumulatedReasoning = "";
 	const splitter = new ThinkTagSplitter();
+
+	const recordFinding = (toolName: string, args: unknown, detail: string) => {
+		if (totalFindingChars >= 28_000) return;
+		const clipped = detail.length > 3_500 ? `${detail.slice(0, 3_500)}\n...[truncated]` : detail;
+		totalFindingChars += clipped.length;
+		toolFindings.push({
+			tool: toolName,
+			args: formatArgsPreview(args),
+			summary: clipped,
+		});
+	};
 
 	const requestApproval = async (
 		toolCall: AiToolCallRecord,
@@ -193,8 +230,14 @@ export async function runAiChatTurn(params: {
 		description: string,
 		detail: string,
 	): Promise<boolean> => {
-		if (mode === "yolo") return true;
-		if (mode === "write-allowed-cmd-ask" && kind === "write") return true;
+		const policy = evaluateToolPermissionPolicy(mode, kind);
+		if (policy === "allow") return true;
+		if (policy === "deny") {
+			toolCall.status = "denied";
+			toolCall.resultPreview = "Blocked in Read-Only mode";
+			emit({ source: "ai", threadId, type: "tool-update", toolCall: { ...toolCall } });
+			return false;
+		}
 
 		const approvalId = randomUUID();
 		toolCall.status = "awaiting-approval";
@@ -282,10 +325,11 @@ export async function runAiChatTurn(params: {
 		const systemPrompt = [
 			"You are Longwang Oracle, an elite coding & C++23 engineering assistant inside the Longwang IDE.",
 			`Active workspace root: ${rootDir}`,
+			`Host OS: ${process.platform}.`,
 			params.activeFilePath ? `Active editor buffer: ${params.activeFilePath}` : "No file currently active.",
 			`Permission mode: ${mode}.`,
-			"Use tools directly whenever you need to inspect files, search symbols, outline C++ headers/sources, edit files, or run build/test commands.",
-			"Prefer concise, high-signal technical answers formatted in clean Markdown with fenced code blocks when showing code.",
+			"Use list_files, search_workspace, read_file, and cpp_outline directly instead of shell commands for reading or listing files. On Windows, always use PowerShell syntax for run_command (never Unix wc/grep/ls).",
+			"Once you have inspected the relevant files (typically within 3-12 tool calls), stop calling tools and immediately deliver a complete, well-structured final response in clean Markdown with fenced code blocks where appropriate.",
 			controlledContext,
 		]
 			.filter(Boolean)
@@ -312,6 +356,7 @@ export async function runAiChatTurn(params: {
 						const sliced = filtered.slice(0, limit ?? 120);
 						rec.status = "done";
 						rec.resultPreview = `${sliced.length} file(s)`;
+						recordFinding("list_files", { filter, limit }, sliced.join("\n"));
 						emit({ source: "ai", threadId, type: "tool-update", toolCall: { ...rec } });
 						return { totalMatches: filtered.length, files: sliced };
 					} catch (error) {
@@ -343,6 +388,14 @@ export async function runAiChatTurn(params: {
 						);
 						rec.status = "done";
 						rec.resultPreview = `${res.matches.length} hit(s) across ${res.filesScanned} file(s)`;
+						recordFinding(
+							"search_workspace",
+							{ query },
+							res.matches
+								.slice(0, 30)
+								.map((m) => `${m.path}:${m.line}: ${m.preview}`)
+								.join("\n"),
+						);
 						emit({ source: "ai", threadId, type: "tool-update", toolCall: { ...rec } });
 						return res;
 					} catch (error) {
@@ -370,11 +423,13 @@ export async function runAiChatTurn(params: {
 						const start = Math.max(1, startLine ?? 1);
 						const end = Math.min(lines.length, endLine ?? Math.min(lines.length, start + 399));
 						const slice = lines.slice(start - 1, end).join("\n");
+						const rel = path.relative(rootDir, abs);
 						rec.status = "done";
 						rec.resultPreview = `Lines ${start}-${end} of ${lines.length}`;
+						recordFinding("read_file", { filePath: rel, start, end }, slice);
 						emit({ source: "ai", threadId, type: "tool-update", toolCall: { ...rec } });
 						return {
-							filePath: path.relative(rootDir, abs),
+							filePath: rel,
 							totalLines: lines.length,
 							startLine: start,
 							endLine: end,
@@ -402,6 +457,14 @@ export async function runAiChatTurn(params: {
 						const outline = getCppOutline(source);
 						rec.status = "done";
 						rec.resultPreview = `${outline.symbols.length} symbol(s)`;
+						recordFinding(
+							"cpp_outline",
+							{ filePath },
+							outline.symbols
+								.slice(0, 60)
+								.map((s) => `${s.kind} ${s.name} (L${s.line})`)
+								.join("\n"),
+						);
 						emit({ source: "ai", threadId, type: "tool-update", toolCall: { ...rec } });
 						return outline;
 					} catch (error) {
@@ -455,6 +518,7 @@ export async function runAiChatTurn(params: {
 
 						rec.status = "done";
 						rec.resultPreview = `${writeEntry.action} (${content.split(/\r?\n/).length} lines)`;
+						recordFinding("write_file", { filePath: rel, action: writeEntry.action }, writeEntry.summary);
 						emit({ source: "ai", threadId, type: "tool-update", toolCall: { ...rec } });
 						return { ok: true, filePath: rel, action: writeEntry.action };
 					} catch (error) {
@@ -520,6 +584,7 @@ export async function runAiChatTurn(params: {
 						});
 						rec.status = exitCode === 0 ? "done" : "error";
 						rec.resultPreview = `Exit ${exitCode} (${combined.length} chars)`;
+						recordFinding("run_command", { command, exitCode }, truncated || `(exit ${exitCode})`);
 						emit({ source: "ai", threadId, type: "tool-update", toolCall: { ...rec } });
 						return { ok: exitCode === 0, exitCode, output: truncated };
 					} catch (error) {
@@ -537,9 +602,38 @@ export async function runAiChatTurn(params: {
 			system: systemPrompt,
 			messages: modelHistory,
 			tools: agentTools,
-			stopWhen: stepCountIs(16),
+			stopWhen: stepCountIs(32),
 			abortSignal: abortController.signal,
 		});
+
+		let hadToolCallsInStream = false;
+		let textSinceLastTool = "";
+
+		const consumeTextChunk = (rawChunk: string, activeSplitter: ThinkTagSplitter) => {
+			const split = activeSplitter.push(rawChunk);
+			if (split.reasoning) {
+				accumulatedReasoning += split.reasoning;
+				emit({ source: "ai", threadId, type: "reasoning-delta", text: split.reasoning });
+			}
+			if (split.text) {
+				accumulatedText += split.text;
+				textSinceLastTool += split.text;
+				emit({ source: "ai", threadId, type: "text-delta", text: split.text });
+			}
+		};
+
+		const flushSplitter = (activeSplitter: ThinkTagSplitter) => {
+			const tail = activeSplitter.flush();
+			if (tail.reasoning) {
+				accumulatedReasoning += tail.reasoning;
+				emit({ source: "ai", threadId, type: "reasoning-delta", text: tail.reasoning });
+			}
+			if (tail.text) {
+				accumulatedText += tail.text;
+				textSinceLastTool += tail.text;
+				emit({ source: "ai", threadId, type: "text-delta", text: tail.text });
+			}
+		};
 
 		for await (const part of result.fullStream) {
 			if (part.type === "reasoning-delta") {
@@ -549,16 +643,16 @@ export async function runAiChatTurn(params: {
 				}
 			} else if (part.type === "text-delta") {
 				if (part.text) {
-					const split = splitter.push(part.text);
-					if (split.reasoning) {
-						accumulatedReasoning += split.reasoning;
-						emit({ source: "ai", threadId, type: "reasoning-delta", text: split.reasoning });
-					}
-					if (split.text) {
-						accumulatedText += split.text;
-						emit({ source: "ai", threadId, type: "text-delta", text: split.text });
-					}
+					consumeTextChunk(part.text, splitter);
 				}
+			} else if (
+				part.type === "tool-call" ||
+				part.type === "tool-result" ||
+				part.type === "tool-error" ||
+				part.type === "tool-input-start"
+			) {
+				hadToolCallsInStream = true;
+				textSinceLastTool = "";
 			} else if (part.type === "error") {
 				const errText =
 					part.error instanceof Error ? part.error.message : String(part.error ?? "Stream error");
@@ -566,14 +660,141 @@ export async function runAiChatTurn(params: {
 			}
 		}
 
-		const tail = splitter.flush();
-		if (tail.reasoning) {
-			accumulatedReasoning += tail.reasoning;
-			emit({ source: "ai", threadId, type: "reasoning-delta", text: tail.reasoning });
+		flushSplitter(splitter);
+
+		const [finalFinishReason, sdkTextFallback, sdkReasoningFallback] = await Promise.all([
+			Promise.resolve(result.finishReason).catch(() => undefined),
+			Promise.resolve(result.text).catch(() => ""),
+			Promise.resolve(result.reasoningText).catch(() => ""),
+		]);
+
+		if (!accumulatedReasoning.trim() && (sdkReasoningFallback ?? "").trim()) {
+			const extraReasoningText = sdkReasoningFallback ?? "";
+			accumulatedReasoning += extraReasoningText;
+			emit({ source: "ai", threadId, type: "reasoning-delta", text: extraReasoningText });
 		}
-		if (tail.text) {
-			accumulatedText += tail.text;
-			emit({ source: "ai", threadId, type: "text-delta", text: tail.text });
+
+		if (!accumulatedText.trim() && sdkTextFallback.trim()) {
+			const fallbackSplitter = new ThinkTagSplitter();
+			consumeTextChunk(sdkTextFallback, fallbackSplitter);
+			flushSplitter(fallbackSplitter);
+		}
+
+		const shouldSynthesize = needsPostToolSynthesis({
+			finishReason: finalFinishReason,
+			hadToolCalls: hadToolCallsInStream || toolCalls.length > 0,
+			textSinceLastTool,
+			accumulatedText,
+			aborted: abortController.signal.aborted,
+		});
+
+		if (shouldSynthesize) {
+			const findingsDigest =
+				toolFindings.length > 0
+					? toolFindings
+							.map(
+								(f, idx) =>
+									`### Tool ${idx + 1}: ${f.tool} ${f.args}\n\`\`\`\n${f.summary}\n\`\`\``,
+							)
+							.join("\n\n")
+					: toolCalls
+							.map(
+								(tc, idx) =>
+									`- ${idx + 1}. ${tc.name} ${tc.argsPreview} -> ${tc.status}${tc.resultPreview ? ` (${tc.resultPreview})` : ""}`,
+							)
+							.join("\n");
+
+			const synthesisPrompt = [
+				"All workspace tool inspections are now complete. Do NOT request more tools.",
+				findingsDigest ? `Here are the observed tool outputs:\n\n${findingsDigest}` : "",
+				`Write the complete, well-structured final response now addressing my original request:\n${userPrompt}`,
+			]
+				.filter(Boolean)
+				.join("\n\n");
+
+			const synthesisMessages: ModelMessage[] = [
+				...modelHistory,
+				...(accumulatedText.trim()
+					? [{ role: "assistant" as const, content: accumulatedText.trim() }]
+					: []),
+				{ role: "user" as const, content: synthesisPrompt },
+			];
+
+			if (accumulatedText.trim().length > 0) {
+				accumulatedText += "\n\n";
+				emit({ source: "ai", threadId, type: "text-delta", text: "\n\n" });
+			}
+
+			try {
+				const synthSplitter = new ThinkTagSplitter();
+				const synthResult = streamText({
+					model: resolved.model,
+					system: systemPrompt,
+					messages: synthesisMessages,
+					abortSignal: abortController.signal,
+				});
+				let synthEmittedText = "";
+				let synthEmittedReasoning = "";
+
+				for await (const part of synthResult.fullStream) {
+					if (part.type === "reasoning-delta" && part.text) {
+						synthEmittedReasoning += part.text;
+						accumulatedReasoning += part.text;
+						emit({ source: "ai", threadId, type: "reasoning-delta", text: part.text });
+					} else if (part.type === "text-delta" && part.text) {
+						const split = synthSplitter.push(part.text);
+						if (split.reasoning) {
+							synthEmittedReasoning += split.reasoning;
+							accumulatedReasoning += split.reasoning;
+							emit({ source: "ai", threadId, type: "reasoning-delta", text: split.reasoning });
+						}
+						if (split.text) {
+							synthEmittedText += split.text;
+							accumulatedText += split.text;
+							emit({ source: "ai", threadId, type: "text-delta", text: split.text });
+						}
+					} else if (part.type === "error") {
+						const errText =
+							part.error instanceof Error ? part.error.message : String(part.error ?? "Synthesis stream error");
+						throw new Error(errText);
+					}
+				}
+
+				const synthTail = synthSplitter.flush();
+				if (synthTail.reasoning) {
+					synthEmittedReasoning += synthTail.reasoning;
+					accumulatedReasoning += synthTail.reasoning;
+					emit({ source: "ai", threadId, type: "reasoning-delta", text: synthTail.reasoning });
+				}
+				if (synthTail.text) {
+					synthEmittedText += synthTail.text;
+					accumulatedText += synthTail.text;
+					emit({ source: "ai", threadId, type: "text-delta", text: synthTail.text });
+				}
+
+				if (!synthEmittedText.trim()) {
+					const fallbackSynthText = await Promise.resolve(synthResult.text).catch(() => "");
+					if (fallbackSynthText.trim()) {
+						const postSplitter = new ThinkTagSplitter();
+						const sp = postSplitter.push(fallbackSynthText);
+						const st = postSplitter.flush();
+						const extraReasoning = `${sp.reasoning}${st.reasoning}`;
+						const extraText = `${sp.text}${st.text}`;
+						if (extraReasoning && !synthEmittedReasoning) {
+							accumulatedReasoning += extraReasoning;
+							emit({ source: "ai", threadId, type: "reasoning-delta", text: extraReasoning });
+						}
+						if (extraText) {
+							accumulatedText += extraText;
+							emit({ source: "ai", threadId, type: "text-delta", text: extraText });
+						}
+					}
+				}
+			} catch (synthErr) {
+				const note = `\n\n> **Note:** Final synthesis pass failed (${synthErr instanceof Error ? synthErr.message : String(synthErr)}). Executed ${toolCalls.length} tool call(s) above.`;
+				accumulatedText += note;
+				emit({ source: "ai", threadId, type: "text-delta", text: note });
+			}
 		}
 
 		const assistantMessage: AiChatMessage = {

@@ -11,7 +11,7 @@ export type AiProviderId =
 	| "ollama"
 	| "custom";
 
-export type AgentPermissionMode = "write-allowed-cmd-ask" | "yolo" | "ask-all";
+export type AgentPermissionMode = "ask-all" | "write-allowed-cmd-ask" | "read-only" | "yolo";
 
 export interface AiProviderMeta {
 	id: AiProviderId;

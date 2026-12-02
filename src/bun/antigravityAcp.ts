@@ -175,9 +175,9 @@ export function clearManualAgyPath(store: SqliteStore): void {
 
 function buildInstallGuide(): string[] {
 	return [
-		"1. Install Google Antigravity IDE / CLI (`agy`) from https://antigravity.google/download (includes `agy.exe` with `acp` subcommand).",
-		"2. Ensure `%LOCALAPPDATA%\\agy\\bin` is on your PATH, or click 'Browse agy.exe...' below to select your installed executable manually.",
-		"3. Once detected, click 'Sign In (agy acp --login)' to authenticate with your Google AI paid personal or business account.",
+		"1. Install Google Antigravity IDE / CLI (`agy`) from https://antigravity.google/download (includes `agy.exe` / `agy.cmd` with `acp` subcommand).",
+		"2. Ensure `%LOCALAPPDATA%\\agy\\bin` or `%LOCALAPPDATA%\\Programs\\Antigravity\\bin` is on your PATH, or click 'Select agy.exe...' to pick it manually.",
+		"3. Open a terminal (or use Longwang's built-in ConPTY terminal) and run `agy acp --login` manually to complete Google OAuth authentication.",
 	];
 }
 
@@ -186,28 +186,25 @@ export async function launchAgyLogin(store: SqliteStore): Promise<{ ok: boolean;
 	if (!status.found || !status.executablePath) {
 		return {
 			ok: false,
-			message: "Antigravity executable (`agy`) not found. Install it or browse to `agy.exe` first.",
+			message: "Antigravity executable (`agy`) not found. Install it from https://antigravity.google/download or browse to `agy.exe` first.",
 		};
 	}
 
 	try {
 		if (process.platform === "win32") {
-			Bun.spawn(
-				[
-					"cmd.exe",
-					"/c",
-					"start",
-					"\"Antigravity Google Login\"",
-					"cmd.exe",
-					"/k",
-					`\"${status.executablePath}\" acp --login`,
-				],
-				{ detached: true, stdout: "ignore", stderr: "ignore" },
-			);
+			const isBatch = /\.(cmd|bat)$/i.test(status.executablePath);
+			const cmdCommand = isBatch
+				? `call "${status.executablePath}" acp --login`
+				: `"${status.executablePath}" acp --login`;
+			Bun.spawn(["cmd.exe", "/k", cmdCommand], {
+				detached: true,
+				stdout: "ignore",
+				stderr: "ignore",
+			});
 			return {
 				ok: true,
 				message:
-					"Opened terminal login window for `agy acp --login`. Complete Google sign-in there to authorize your Antigravity subscription.",
+					"Launched `agy acp --login`. If a terminal window does not appear cleanly, run `agy acp --login` inside Longwang's built-in ConPTY Terminal.",
 			};
 		}
 
@@ -440,11 +437,18 @@ async function ensureAcpSession(params: {
 					req.options.find((o) => o.kind === "reject_always");
 
 				const mappedKind = mapKind(req.toolCall.kind);
+				if (params.mode === "read-only" && (mappedKind === "write" || mappedKind === "command")) {
+					return rejectOption
+						? { outcome: { outcome: "selected", optionId: rejectOption.optionId } }
+						: { outcome: { outcome: "cancelled" } };
+				}
+
 				const shouldAutoApprove =
 					params.mode === "yolo" ||
 					(params.mode === "write-allowed-cmd-ask" &&
 						(mappedKind === "write" || mappedKind === "read" || mappedKind === "search")) ||
-					(params.mode === "ask-all" && (mappedKind === "read" || mappedKind === "search"));
+					((params.mode === "ask-all" || params.mode === "read-only") &&
+						(mappedKind === "read" || mappedKind === "search"));
 
 				if (shouldAutoApprove && allowOption) {
 					return { outcome: { outcome: "selected", optionId: allowOption.optionId } };
@@ -524,7 +528,7 @@ async function ensureAcpSession(params: {
 
 	await connection.agent.request(AGENT_METHODS.initialize, {
 		protocolVersion: PROTOCOL_VERSION,
-		clientInfo: { name: "Longwang", version: "0.2.0" },
+		clientInfo: { name: "Longwang", version: "0.5.1" },
 		clientCapabilities: {
 			fs: { readTextFile: true, writeTextFile: true },
 		},

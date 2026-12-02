@@ -54,7 +54,7 @@ void lw_free_string(const char* ptr) {
 }
 
 const char* lw_version(void) {
-    return "longwang_core/0.5.0 (C++23 + PieceTable + Wren 0.4.0 + ConPTY + DPAPI + Registry)";
+    return "longwang_core/0.5.1 (C++23 + PieceTable + Wren 0.4.0 + ConPTY + DPAPI + Registry)";
 }
 
 // ---------------------------------------------------------------------------

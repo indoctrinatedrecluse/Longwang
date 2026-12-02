@@ -18,7 +18,11 @@ import {
 	searchWorkspace,
 } from "../src/bun/nativeCore";
 import { LicenseManager, readRepositoryLicenseText } from "../src/bun/licenseManager";
-import { ThinkTagSplitter } from "../src/bun/aiChatEngine";
+import {
+	ThinkTagSplitter,
+	evaluateToolPermissionPolicy,
+	needsPostToolSynthesis,
+} from "../src/bun/aiChatEngine";
 import {
 	AI_PROVIDER_CATALOG,
 	getDecryptedApiKey,
@@ -1289,5 +1293,54 @@ describe("Longwang v0.5.0 Sovereign Licensing, Trial Gating & 24+ Languages", ()
 		expect(v5Notes).toContain("Sovereign Licensing");
 		expect(v5Notes).toContain("24+ New Programming");
 		expect(v5Notes).not.toContain("Unified C++ Run Configurations");
+	});
+
+	test("detects post-tool final synthesis across providers, enforces all permission modes, and extracts v0.5.1 CHANGELOG", () => {
+		expect(
+			needsPostToolSynthesis({
+				finishReason: "tool-calls",
+				hadToolCalls: true,
+				textSinceLastTool: "",
+				accumulatedText: "Inspecting workspace structure...",
+			}),
+		).toBe(true);
+		expect(
+			needsPostToolSynthesis({
+				finishReason: "stop",
+				hadToolCalls: true,
+				textSinceLastTool: "Done inspecting.\nHere is the full summary of the repository and key files.",
+				accumulatedText: "Done inspecting.\nHere is the full summary of the repository and key files.",
+			}),
+		).toBe(false);
+		expect(
+			needsPostToolSynthesis({
+				finishReason: "stop",
+				hadToolCalls: false,
+				textSinceLastTool: "",
+				accumulatedText: "",
+			}),
+		).toBe(true);
+		expect(
+			needsPostToolSynthesis({
+				finishReason: "tool-calls",
+				hadToolCalls: true,
+				textSinceLastTool: "",
+				accumulatedText: "",
+				aborted: true,
+			}),
+		).toBe(false);
+
+		expect(evaluateToolPermissionPolicy("yolo", "command")).toBe("allow");
+		expect(evaluateToolPermissionPolicy("read-only", "write")).toBe("deny");
+		expect(evaluateToolPermissionPolicy("read-only", "command")).toBe("deny");
+		expect(evaluateToolPermissionPolicy("write-allowed-cmd-ask", "write")).toBe("allow");
+		expect(evaluateToolPermissionPolicy("write-allowed-cmd-ask", "command")).toBe("ask");
+		expect(evaluateToolPermissionPolicy("ask-all", "write")).toBe("ask");
+
+		const changelog = readFileSync(resolve(process.cwd(), "CHANGELOG.md"), "utf8");
+		const v51Notes = extractChangelogForVersion(changelog, "0.5.1");
+		expect(v51Notes).toContain("Final Synthesis Pass");
+		expect(v51Notes).toContain("Setup & Manual Sign-In Guide");
+		expect(v51Notes).not.toContain("Sovereign Licensing");
 	});
 });

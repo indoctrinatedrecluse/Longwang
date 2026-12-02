@@ -1095,6 +1095,8 @@ export default function Sidebar(props: SidebarProps) {
 							onRefreshBinary={props.onRefreshAcpBinary}
 							onPickBinary={props.onPickAcpBinary}
 							onLogin={props.onLaunchAcpLogin}
+							onRunInTerminal={(cmd) => void props.onRunInTerminal(cmd, props.workspaceRoot)}
+							onToast={props.onToast}
 							onLoadArchivedHistory={props.onLoadAcpArchivedHistory}
 							onOpenArchivedChat={props.onOpenAcpArchivedChat}
 							onDeleteArchivedChat={props.onDeleteAcpArchivedChat}

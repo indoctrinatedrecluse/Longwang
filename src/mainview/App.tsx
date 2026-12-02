@@ -1864,6 +1864,16 @@ export default function App() {
 				});
 			} else if (ev.type === "approval-request") {
 				setAiPendingApprovals((prev) => [...prev, ev.approval]);
+			} else if (ev.type === "error") {
+				setAiPendingApprovals((prev) =>
+					prev.filter((a) => !(a.source === ev.source && a.threadId === ev.threadId)),
+				);
+				if (isAcp) {
+					setAcpStreaming(false);
+				} else {
+					setAiStreaming(false);
+				}
+				showToast(ev.error || "AI agent run reported an error");
 			} else if (ev.type === "done") {
 				setAiPendingApprovals((prev) =>
 					prev.filter((a) => !(a.source === ev.source && a.threadId === ev.threadId)),
@@ -2101,7 +2111,7 @@ export default function App() {
 				visible={splashVisible()}
 				stage={splashStage()}
 				progress={splashProgress()}
-				version={updateResult()?.currentVersion ?? "0.5.0"}
+				version={updateResult()?.currentVersion ?? "0.5.1"}
 			/>
 
 			{/* Still-by-default & Cyclical Video/Still Dragon Palace Backdrop */}
@@ -3243,7 +3253,7 @@ export default function App() {
 							class="hover:text-[var(--lw-jade)]"
 							title="Check for Updates"
 						>
-							v{updateResult()?.currentVersion ?? "0.5.0"}
+							v{updateResult()?.currentVersion ?? "0.5.1"}
 						</button>
 						<button
 							type="button"
@@ -3415,7 +3425,7 @@ export default function App() {
 
 			<AboutModal
 				open={aboutModalOpen()}
-				version={updateResult()?.currentVersion ?? "0.5.0"}
+				version={updateResult()?.currentVersion ?? "0.5.1"}
 				coreVersion={coreVersion()}
 				onOpenDocs={() => setDocsModalOpen(true)}
 				onClose={() => setAboutModalOpen(false)}

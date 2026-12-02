@@ -2,6 +2,18 @@
 
 All notable changes to **Longwang (龍王)** are documented in this file.
 
+## [0.5.1] - 2026-12-02
+
+### Fixed
+- **BYOK Agentic Final Response Synthesis Across All Providers (`aiChatEngine.ts`, `App.tsx`)**:
+  - Diagnosed and fixed the root cause of missing final answers in **Longwang Oracle (BYOK)** threads (observed with DeepSeek after multi-step repository inspections hit `stepCountIs(16)` on a tool-call step cleanly without generating a closing summary).
+  - Raised multi-step tool loop ceiling from `16` to `32` steps, added Windows-aware native tool preference guidance, added `result.text` / `result.reasoningText` fallbacks for providers that buffer final text outside `text-delta`, and added an automatic **tool-free Final Synthesis Pass** whenever `finishReason === "tool-calls"` / `"length"` or no closing summary follows tool calls — ensuring **DeepSeek**, **Google AI Studio (Gemini)**, **OpenRouter**, **Anthropic**, **OpenAI**, **Groq**, **Ollama**, and **Custom** endpoints never drop final answers silently.
+  - Handled `"error"` events cleanly in `App.tsx`'s AI/ACP stream listener so failed turns always stop spinning and surface actionable notifications.
+- **Permission Modes for BYOK AI Chat & Antigravity ACP (`aiTypes.ts`, `aiChatEngine.ts`, `antigravityAcp.ts`, `AiChatPanel.tsx`, `AntigravityPanel.tsx`)**:
+  - Clearly labeled and enforced `Mode: Default (Write Auto · Cmd Ask)`, `Mode: Ask Everything`, `Mode: Read-Only (Inspect Only)`, and `Mode: YOLO (Auto All)` across both **Longwang Oracle (BYOK)** and **Antigravity ACP**, with active visual status tinting for `Read-Only` and `YOLO`.
+- **Antigravity ACP Manual Sign-In & CLI Setup Guide Modal (`AntigravityPanel.tsx`, `antigravityAcp.ts`, `Sidebar.tsx`)**:
+  - Replaced the unreliable detached `"Sign In with Google"` button with a dedicated **Antigravity ACP Setup & Manual Sign-In Guide** modal (`Setup & Sign-In Guide` + inline **Install `agy` CLI** action when missing), complete with a direct download link (`https://antigravity.google/download`), copyable `agy acp --login` CLI command, one-click execution inside Longwang's built-in ConPTY terminal, executable picker, and Windows `.cmd` login quoting fixes.
+
 ## [0.5.0] - 2026-12-02
 
 ### Added
