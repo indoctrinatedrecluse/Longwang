@@ -16,6 +16,8 @@ import {
 	Save,
 	Search,
 	Settings2,
+	ShieldCheck,
+	Sparkles,
 	Trash2,
 	Wand2,
 } from "lucide-solid";
@@ -27,6 +29,12 @@ import type {
 	DebugSessionState,
 } from "../../shared/ideTypes";
 import type {
+	CppSanitizerPreset,
+	CppScratchpadResult,
+	CppStaticAnalysisResult,
+} from "../../shared/studioTypes";
+import { hostRpc } from "../lib/rpcClient";
+import type {
 	CppBuildResult,
 	CppOutlineResult,
 	CppProjectInfo,
@@ -37,6 +45,7 @@ import DebuggerPanel from "./DebuggerPanel";
 
 export interface CppKilnPanelProps {
 	activeFile: string | null;
+	activeText: string;
 	activeIsCpp: boolean;
 	cppExtensionEnabled: boolean;
 	gdbExtensionEnabled: boolean;
@@ -49,6 +58,9 @@ export interface CppKilnPanelProps {
 	onSelectCompiler: (compilerId: string) => void;
 	cppStandard: "c++23" | "c++20" | "c++17";
 	onSelectCppStandard: (std: "c++23" | "c++20" | "c++17") => void;
+	sanitizerPreset: CppSanitizerPreset;
+	onSelectSanitizerPreset: (preset: CppSanitizerPreset) => void;
+	onApplyActiveText?: (newText: string) => void;
 	debugState: DebugSessionState;
 	breakpoints: Array<{ filePath: string; line: number }>;
 	runConfigs: CppRunConfig[];
@@ -92,7 +104,45 @@ export interface CppKilnPanelProps {
 }
 
 export default function CppKilnPanel(props: CppKilnPanelProps) {
-	const [kilnTab, setKilnTab] = createSignal<"build" | "debug" | "explore">("build");
+	const [kilnTab, setKilnTab] = createSignal<"build" | "debug" | "explore" | "tidy">("build");
+	const [tidyResult, setTidyResult] = createSignal<CppStaticAnalysisResult | null>(null);
+	const [tidyBusy, setTidyBusy] = createSignal(false);
+	const [scratchCode, setScratchCode] = createSignal(
+		`#include <iostream>\n#include <vector>\n\nint main() {\n\tstd::vector<int> v{1, 2, 3};\n\tstd::cout << "Dragon C++23 size=" << v.size() << "\\n";\n\treturn 0;\n}`,
+	);
+	const [scratchResult, setScratchResult] = createSignal<CppScratchpadResult | null>(null);
+	const [scratchBusy, setScratchBusy] = createSignal(false);
+
+	async function runStaticAnalysis(autoFix = false) {
+		if (!props.activeFile || !props.activeIsCpp) return;
+		setTidyBusy(true);
+		try {
+			const res = await hostRpc.cppStaticAnalyze({
+				filePath: props.activeFile,
+				rootPath: props.workspaceRoot,
+				autoFix,
+			});
+			setTidyResult(res);
+		} finally {
+			setTidyBusy(false);
+		}
+	}
+
+	async function runScratchpad(probeMacrosOnly: boolean) {
+		setScratchBusy(true);
+		try {
+			const res = await hostRpc.cppScratchpadRun({
+				code: scratchCode(),
+				probeMacrosOnly,
+				cppStandard: props.cppStandard,
+				sanitizerPreset: props.sanitizerPreset,
+				preferredCompilerId: props.preferredCompilerId || undefined,
+			});
+			setScratchResult(res);
+		} finally {
+			setScratchBusy(false);
+		}
+	}
 	const [buildConfig, setBuildConfig] = createSignal<
 		"Debug" | "Release" | "RelWithDebInfo"
 	>("Release");
@@ -306,6 +356,26 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 										<option value="c++23">C++23</option>
 										<option value="c++20">C++20</option>
 										<option value="c++17">C++17</option>
+									</select>
+								</div>
+								<div class="flex items-center gap-1.5">
+									<span class="text-[10px] text-[var(--lw-muted)] shrink-0">
+										Sanitizer / Opt:
+									</span>
+									<select
+										aria-label="C++ Sanitizer and Optimization Preset"
+										value={props.sanitizerPreset}
+										onChange={(e) =>
+											props.onSelectSanitizerPreset(
+												e.currentTarget.value as CppSanitizerPreset,
+											)
+										}
+										class="flex-1 min-w-0 px-1.5 py-1 text-[10.5px] font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-amber)]"
+									>
+										<option value="none">Standard (Default)</option>
+										<option value="asan-ubsan">ASan + UBSan (-fsanitize=address)</option>
+										<option value="tsan">ThreadSanitizer (-fsanitize=thread)</option>
+										<option value="perf-o3">Max Optimization (-O3 / O2)</option>
 									</select>
 								</div>
 							</div>
@@ -581,7 +651,7 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 			</div>
 
 			{/* Sub-tab Strip & Scrollable C++ IDE Body */}
-			<div class="grid grid-cols-3 border-b border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[10.5px] font-medium">
+			<div class="grid grid-cols-4 border-b border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[10px] font-medium">
 				<button
 					type="button"
 					onClick={() => setKilnTab("build")}
@@ -592,7 +662,7 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 					}`}
 				>
 					<Hammer class="w-3 h-3" />
-					<span>Build &amp; Run</span>
+					<span>Build</span>
 				</button>
 				<button
 					type="button"
@@ -604,7 +674,7 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 					}`}
 				>
 					<Bug class="w-3 h-3" />
-					<span>GDB Debug</span>
+					<span>Debug</span>
 				</button>
 				<button
 					type="button"
@@ -616,7 +686,19 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 					}`}
 				>
 					<Cpu class="w-3 h-3" />
-					<span>ASM / Inc</span>
+					<span>ASM/ABI</span>
+				</button>
+				<button
+					type="button"
+					onClick={() => setKilnTab("tidy")}
+					class={`py-1.5 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+						kilnTab() === "tidy"
+							? "border-[var(--lw-amber)] text-[var(--lw-amber)]"
+							: "border-transparent text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+					}`}
+				>
+					<ShieldCheck class="w-3 h-3" />
+					<span>Tidy/23</span>
 				</button>
 			</div>
 
@@ -686,12 +768,138 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 						}
 					>
 						<CompilerExplorerPanel
+							workspaceRoot={props.workspaceRoot}
 							activeFile={props.activeFile}
+							activeText={props.activeText}
 							activeIsCpp={props.activeIsCpp}
 							cppOutline={props.cppOutline}
+							onOpenFile={props.onOpenFile}
+							onApplyActiveText={props.onApplyActiveText}
 							onExplore={props.onExploreCpp}
 						/>
 					</Show>
+				</Show>
+
+				<Show when={kilnTab() === "tidy"}>
+					<div class="space-y-3 text-xs">
+						{/* clang-tidy / cppcheck Static Analysis */}
+						<div class="p-2 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] space-y-2">
+							<div class="text-[10px] uppercase tracking-wider font-semibold text-[var(--lw-amber)] flex items-center gap-1">
+								<ShieldCheck class="w-3.5 h-3.5" />
+								Static Analyzer (clang-tidy / cppcheck)
+							</div>
+							<div class="flex gap-1.5">
+								<button
+									type="button"
+									disabled={tidyBusy() || !props.activeIsCpp}
+									onClick={() => void runStaticAnalysis(false)}
+									class="flex-1 py-1 px-2 rounded bg-[var(--lw-jade)] text-[#041014] font-semibold text-[11px] disabled:opacity-45"
+								>
+									{tidyBusy() ? "Analyzing..." : "Analyze Active File"}
+								</button>
+								<button
+									type="button"
+									disabled={tidyBusy() || !props.activeIsCpp}
+									onClick={() => void runStaticAnalysis(true)}
+									class="py-1 px-2 rounded border border-[var(--lw-amber)] text-[var(--lw-amber)] text-[11px] disabled:opacity-45"
+									title="Apply clang-tidy --fix"
+								>
+									--fix
+								</button>
+							</div>
+							<Show when={tidyResult()}>
+								{(res) => (
+									<div class="space-y-1.5">
+										<div class="text-[10px] font-mono-code text-[var(--lw-muted)]">
+											Tool: {res().toolUsed} · {res().findings.length} findings ({res().elapsedMs}ms)
+										</div>
+										<For each={res().findings}>
+											{(f) => (
+												<button
+													type="button"
+													onClick={() => props.onOpenFile(f.filePath, f.line, f.col)}
+													class="w-full text-left p-1.5 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)] hover:border-[var(--lw-amber)] text-[10.5px] font-mono-code"
+												>
+													<div class="text-[var(--lw-amber)]">
+														[{f.checkId}] L{f.line}:{f.col}
+													</div>
+													<div class="text-[var(--lw-text)]">{f.message}</div>
+												</button>
+											)}
+										</For>
+										<Show when={res().findings.length === 0 && res().rawOutput}>
+											<pre class="max-h-28 overflow-y-auto lw-scroll p-1.5 rounded bg-[var(--lw-bg-panel)] text-[10px] font-mono-code whitespace-pre-wrap">
+												{res().rawOutput}
+											</pre>
+										</Show>
+									</div>
+								)}
+							</Show>
+						</div>
+
+						{/* C++23 Interactive Scratchpad & Macro Feature Probe */}
+						<div class="p-2 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] space-y-2">
+							<div class="flex items-center justify-between">
+								<span class="text-[10px] uppercase tracking-wider font-semibold text-[var(--lw-jade)] flex items-center gap-1">
+									<Sparkles class="w-3.5 h-3.5" />
+									C++23 Scratchpad &amp; Feature Probe
+								</span>
+								<button
+									type="button"
+									disabled={scratchBusy()}
+									onClick={() => void runScratchpad(true)}
+									class="px-2 py-0.5 rounded border border-[var(--lw-amber)] text-[var(--lw-amber)] text-[10px]"
+								>
+									Probe C++23 Macros
+								</button>
+							</div>
+							<textarea
+								rows={5}
+								value={scratchCode()}
+								onInput={(e) => setScratchCode(e.currentTarget.value)}
+								class="w-full p-2 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)] font-mono-code text-[10.5px]"
+							/>
+							<button
+								type="button"
+								disabled={scratchBusy()}
+								onClick={() => void runScratchpad(false)}
+								class="w-full py-1 px-2 rounded bg-[var(--lw-amber)] text-[#120b02] font-semibold text-[11px] flex items-center justify-center gap-1"
+							>
+								<Play class="w-3 h-3" />
+								{scratchBusy() ? "Running..." : `Run Scratchpad (${props.cppStandard})`}
+							</button>
+							<Show when={scratchResult()}>
+								{(sr) => (
+									<div class="space-y-1.5">
+										<div class="text-[10px] font-mono-code text-[var(--lw-muted)]">
+											{sr().compilerUsed} · exit {sr().exitCode} · {sr().elapsedMs}ms
+										</div>
+										<Show when={sr().featureProbes}>
+											{(probes) => (
+												<div class="space-y-0.5 font-mono-code text-[10px]">
+													<For each={probes()}>
+														{(p) => (
+															<div class="px-1.5 py-0.5 rounded bg-[var(--lw-bg-panel)] flex items-center justify-between">
+																<span class="text-[var(--lw-amber)]">{p.macro}</span>
+																<span class={p.supported ? "text-[var(--lw-jade)]" : "text-[var(--lw-muted)]"}>
+																	{p.value}
+																</span>
+															</div>
+														)}
+													</For>
+												</div>
+											)}
+										</Show>
+										<Show when={sr().stdout || sr().stderr}>
+											<pre class="max-h-32 overflow-y-auto lw-scroll p-1.5 rounded bg-[var(--lw-bg-panel)] text-[10px] font-mono-code whitespace-pre-wrap">
+												{[sr().stdout, sr().stderr].filter(Boolean).join("\n")}
+											</pre>
+										</Show>
+									</div>
+								)}
+							</Show>
+						</div>
+					</div>
 				</Show>
 
 				<Show when={kilnTab() === "build"}>

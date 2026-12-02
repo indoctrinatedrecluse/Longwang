@@ -23,6 +23,23 @@ All notable changes to **Longwang (龍王)** are documented in this file.
   - **PE / ELF Binary & Hex Inspector** (`longwang.ui-binary-pe-inspector`): Pure-TS PE32/PE32+ header, section, import/export parser + `objdump`/`c++filt` disassembly + paginated hex dump.
   - **Git Blame, Complexity & TODO Radar** (`longwang.ui-code-lens`): Per-line `git blame --line-porcelain` heat view, workspace `TODO`/`FIXME`/`BUG`/`HACK` scanner, and file complexity metrics.
   - **Task Runner & Build Script Matrix** (`longwang.ui-task-runner`): Auto-discovers `package.json`, `.vscode/tasks.json`, `scripts/*.ps1`, CMake, Cargo/Go/Makefile, and SQLite custom tasks runnable in ConPTY.
+- **10 General-Purpose (Polyglot) UI Feature Extensions (`builtinExtensions.ts`, `studioPolyglotExtras.ts`, `src/mainview/components/studios/*`)**:
+  - **Workspace Bookmarks & Pins Studio** (`longwang.ui-bookmarks-outline`): SQLite-persisted cross-file line bookmarks with labels, notes, filtering, and click-to-jump navigation.
+  - **Live Markdown Preview & TOC Studio** (`longwang.ui-markdown-preview`): Sanitized Markdown renderer (`marked` + `DOMPurify`), interactive outline Table of Contents, word/reading-time counters, and HTML export.
+  - **Regex Sandbox & Replace Workshop** (`longwang.ui-regex-sandbox`): Interactive JS regex matcher, flag selector, capture group inspector, pattern presets, and one-click replace in active editor.
+  - **JSON / YAML / Config Tree Studio** (`longwang.ui-json-yaml-toml`): Live JSON validator, formatter, recursive key sorter, minifier, dot-path query engine, key tree, and YAML converter.
+  - **Polyglot Snippet Vault & Templates** (`longwang.ui-snippet-vault`): SQLite custom code snippet library across languages with active buffer capture and one-click editor insertion.
+  - **Clipboard Ring & Unified Diff Studio** (`longwang.ui-diff-clipboard`): Rolling clipboard/buffer snapshot ring paired with an inline A/B line-by-line unified diff comparer.
+  - **Encoder, Crypto Hash & JWT Tools** (`longwang.ui-hex-encoding`): Real-time Base64, URL, Hex, MD5/SHA-1/SHA-256/SHA-512 crypto hashes, JWT header/payload decoder, Unix Epoch converter, and UUID v4 batch generator.
+  - **Workspace `.env` & Secrets Studio** (`longwang.ui-env-secrets`): Discovers `.env*` files, audits missing keys vs `.env.example`, flags duplicate keys, masks/reveals secrets, and saves edits cleanly.
+  - **Local Ports & Process Monitor** (`longwang.ui-port-process`): Real host TCP listening socket explorer (`Get-NetTCPConnection`), PID memory/CPU telemetry (`Get-Process`), and direct process termination control.
+  - **Docker & Container Workbench** (`longwang.ui-docker-containers`): Detects `docker` / `podman` CLI and `Dockerfile`/Compose files, manages containers & images, tails logs, and opens container shells in ConPTY.
+- **5 C++23 IDE Specific Upgrades (`cppAdvancedIde.ts`, `cppIde.ts`, `CppKilnPanel.tsx`, `CompilerExplorerPanel.tsx`)**:
+  - **`clang-tidy` / `cppcheck` Static Analyzer Studio**: Runs live static analysis checks (`--fix` supported) with clickable finding jump-links and editor squiggle diagnostics.
+  - **Sanitizers & Compiler Optimization Presets**: One-click **ASan + UBSan**, **ThreadSanitizer**, and **Max Optimization (`-O3` / `/O2`)** build/run presets in Dragon Kiln & single-file compilation.
+  - **Recursive `#include` Graph & `#pragma once` Auditor**: Traces multi-hop header dependencies, flags include cycles and duplicate `#include`s, and injects missing `#pragma once` header guards.
+  - **Struct / Class ABI Memory Layout Estimator**: Inspects field byte offsets, sizes, alignment constraints, padding holes, and tail padding for C++ `struct`/`class` declarations.
+  - **C++23 Interactive Scratchpad & Macro Feature Probe**: Compiles/runs standalone C++23 snippets cleanly and probes active compiler support for `__cplusplus`, `__cpp_concepts`, `__cpp_lib_expected`, `__cpp_lib_print`, `__cpp_lib_ranges`, and `__cpp_lib_format`.
 
 ## [0.3.0] - 2026-12-01
 

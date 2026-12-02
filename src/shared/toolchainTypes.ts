@@ -52,6 +52,9 @@ export interface ToolchainResolutionReport {
 	duckdbPath: string | null;
 	sqlite3Path: string | null;
 	clangPath: string | null;
+	clangTidyPath: string | null;
+	cppcheckPath: string | null;
+	dockerPath: string | null;
 	languageToolchains: ResolvedLanguageToolchain[];
 	searchedPaths: string[];
 }

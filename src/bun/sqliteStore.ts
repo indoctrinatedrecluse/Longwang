@@ -9,7 +9,12 @@ import type {
 	AiThreadSummary,
 } from "../shared/aiTypes";
 import type { CppRunConfig, CppRunConfigMode } from "../shared/ideTypes";
-import type { ApiSavedRequest, WorkspaceTaskItem } from "../shared/studioTypes";
+import type {
+	ApiSavedRequest,
+	EditorBookmarkItem,
+	UserSnippetItem,
+	WorkspaceTaskItem,
+} from "../shared/studioTypes";
 import type { CrdtSnapshotRecord, WrenPreset } from "../shared/rpcSchema";
 
 const DEFAULT_WREN_PRESETS: WrenPreset[] = [
@@ -212,6 +217,29 @@ export class SqliteStore {
 				command TEXT NOT NULL,
 				cwd TEXT NOT NULL,
 				detail TEXT
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS editor_bookmarks (
+				id TEXT PRIMARY KEY,
+				workspace_root TEXT NOT NULL,
+				file_path TEXT NOT NULL,
+				line INTEGER NOT NULL,
+				label TEXT NOT NULL,
+				note TEXT NOT NULL DEFAULT '',
+				created_at INTEGER NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS user_snippets (
+				id TEXT PRIMARY KEY,
+				workspace_root TEXT NOT NULL,
+				label TEXT NOT NULL,
+				language TEXT NOT NULL,
+				prefix TEXT NOT NULL,
+				body TEXT NOT NULL,
+				description TEXT NOT NULL DEFAULT '',
+				updated_at INTEGER NOT NULL
 			);
 		`);
 
@@ -795,6 +823,86 @@ export class SqliteStore {
 			.prepare("DELETE FROM custom_tasks WHERE id = ? AND workspace_root = ?")
 			.run(id, workspaceRoot);
 		return this.listCustomTasks(workspaceRoot);
+	}
+
+	listBookmarks(workspaceRoot: string): EditorBookmarkItem[] {
+		return this.db
+			.query(
+				`SELECT id, workspace_root as workspaceRoot, file_path as filePath, line, label, note, created_at as createdAt
+				 FROM editor_bookmarks WHERE workspace_root = ? ORDER BY created_at DESC`,
+			)
+			.all(workspaceRoot) as EditorBookmarkItem[];
+	}
+
+	saveBookmark(item: EditorBookmarkItem): EditorBookmarkItem[] {
+		this.db
+			.prepare(
+				`INSERT INTO editor_bookmarks (id, workspace_root, file_path, line, label, note, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   line = excluded.line,
+				   label = excluded.label,
+				   note = excluded.note`,
+			)
+			.run(
+				item.id,
+				item.workspaceRoot,
+				item.filePath,
+				item.line,
+				item.label,
+				item.note,
+				item.createdAt || Date.now(),
+			);
+		return this.listBookmarks(item.workspaceRoot);
+	}
+
+	deleteBookmark(workspaceRoot: string, id: string): EditorBookmarkItem[] {
+		this.db
+			.prepare("DELETE FROM editor_bookmarks WHERE id = ? AND workspace_root = ?")
+			.run(id, workspaceRoot);
+		return this.listBookmarks(workspaceRoot);
+	}
+
+	listUserSnippets(workspaceRoot: string): UserSnippetItem[] {
+		return this.db
+			.query(
+				`SELECT id, workspace_root as workspaceRoot, label, language, prefix, body, description, updated_at as updatedAt
+				 FROM user_snippets WHERE workspace_root = ? ORDER BY updated_at DESC`,
+			)
+			.all(workspaceRoot) as UserSnippetItem[];
+	}
+
+	saveUserSnippet(item: UserSnippetItem): UserSnippetItem[] {
+		this.db
+			.prepare(
+				`INSERT INTO user_snippets (id, workspace_root, label, language, prefix, body, description, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   label = excluded.label,
+				   language = excluded.language,
+				   prefix = excluded.prefix,
+				   body = excluded.body,
+				   description = excluded.description,
+				   updated_at = excluded.updated_at`,
+			)
+			.run(
+				item.id,
+				item.workspaceRoot,
+				item.label,
+				item.language,
+				item.prefix,
+				item.body,
+				item.description,
+				item.updatedAt || Date.now(),
+			);
+		return this.listUserSnippets(item.workspaceRoot);
+	}
+
+	deleteUserSnippet(workspaceRoot: string, id: string): UserSnippetItem[] {
+		this.db
+			.prepare("DELETE FROM user_snippets WHERE id = ? AND workspace_root = ?")
+			.run(id, workspaceRoot);
+		return this.listUserSnippets(workspaceRoot);
 	}
 
 	close(): void {

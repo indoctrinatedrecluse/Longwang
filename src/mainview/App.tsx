@@ -33,6 +33,7 @@ import type {
 	GitRepoSummary,
 	PolyglotRunResult,
 } from "../shared/ideTypes";
+import type { CppSanitizerPreset } from "../shared/studioTypes";
 import type {
 	CppBuildResult,
 	CppOutlineResult,
@@ -159,6 +160,8 @@ export default function App() {
 		createSignal<ToolchainResolutionReport | null>(null);
 	const [preferredCompilerId, setPreferredCompilerId] = createSignal("");
 	const [cppStandard, setCppStandard] = createSignal<"c++23" | "c++20" | "c++17">("c++23");
+	const [cppSanitizerPreset, setCppSanitizerPreset] =
+		createSignal<CppSanitizerPreset>("none");
 	const [selectedShellId, setSelectedShellId] = createSignal("");
 	const [cppOutline, setCppOutline] = createSignal<CppOutlineResult | null>(null);
 	const [cppBuildResult, setCppBuildResult] = createSignal<CppBuildResult | null>(null);
@@ -1095,6 +1098,7 @@ export default function App() {
 				filePath: tab.path,
 				preferredCompilerId: preferredCompilerId() || undefined,
 				cppStandard: cppStandard(),
+				sanitizerPreset: cppSanitizerPreset(),
 			});
 			setCppBuildResult(res);
 			showToast(
@@ -1231,6 +1235,7 @@ export default function App() {
 					preferredCompilerId: preferredCompilerId() || undefined,
 					cppStandard: cfg?.cppStandard ?? cppStandard(),
 					args: cfg?.args ?? "",
+					sanitizerPreset: cppSanitizerPreset(),
 				});
 				setCppBuildResult(res);
 				showToast(
@@ -1591,6 +1596,16 @@ export default function App() {
 					"open-studio-binary-inspector": "binary-inspector",
 					"open-studio-code-lens": "code-lens",
 					"open-studio-task-runner": "task-runner",
+					"open-studio-bookmarks": "bookmarks",
+					"open-studio-markdown-preview": "markdown-preview",
+					"open-studio-regex-sandbox": "regex-sandbox",
+					"open-studio-structured-data": "structured-data",
+					"open-studio-snippet-vault": "snippet-vault",
+					"open-studio-clipboard-diff": "clipboard-diff",
+					"open-studio-encoding-tools": "encoding-tools",
+					"open-studio-env-studio": "env-studio",
+					"open-studio-port-process": "port-process",
+					"open-studio-docker-studio": "docker-studio",
 				};
 				if (studioMap[cmd.id]) {
 					setShowSidebar(true);
@@ -2148,7 +2163,14 @@ export default function App() {
 							workspaceRoot={workspaceRoot()}
 							activeFile={activePath()}
 							activeText={activeTab()?.text ?? ""}
+							cursorLine={cursorPos().line}
 							activeIsCpp={activeIsCpp()}
+							sanitizerPreset={cppSanitizerPreset()}
+							onSelectSanitizerPreset={setCppSanitizerPreset}
+							onApplyActiveText={applyExternalTextToActive}
+							onJumpLine={(line) =>
+								setJumpTarget({ line, col: 1, nonce: Date.now() })
+							}
 							hasStudioSlot={hasSlot}
 							onRunInTerminal={async (command, cwd) => {
 								setShowTerminal(true);

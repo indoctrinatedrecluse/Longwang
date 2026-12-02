@@ -2,9 +2,16 @@ import {
 	Activity,
 	Binary,
 	Blocks,
+	Bookmark,
+	BookOpenText,
 	Bot,
+	Braces,
 	ChevronDown,
 	ChevronRight,
+	ClipboardList,
+	Code2,
+	Container,
+	Cpu,
 	Crosshair,
 	Database,
 	FileCode2,
@@ -17,6 +24,7 @@ import {
 	GitBranch,
 	GitPullRequest,
 	Globe,
+	Hash,
 	History,
 	ListChecks,
 	MessageSquareCode,
@@ -25,7 +33,9 @@ import {
 	Play,
 	Radar,
 	RefreshCw,
+	Regex,
 	Search,
+	ShieldCheck,
 	Sparkles,
 	Trash2,
 } from "lucide-solid";
@@ -56,6 +66,7 @@ import type {
 	DebugSessionState,
 	GitRepoSummary,
 } from "../../shared/ideTypes";
+import type { CppSanitizerPreset } from "../../shared/studioTypes";
 import type {
 	CppBuildResult,
 	CppOutlineResult,
@@ -86,6 +97,16 @@ import DbBrowserPanel from "./studios/DbBrowserPanel";
 import BinaryInspectorPanel from "./studios/BinaryInspectorPanel";
 import CodeLensPanel from "./studios/CodeLensPanel";
 import TaskRunnerPanel from "./studios/TaskRunnerPanel";
+import BookmarksPanel from "./studios/BookmarksPanel";
+import MarkdownPreviewPanel from "./studios/MarkdownPreviewPanel";
+import RegexSandboxPanel from "./studios/RegexSandboxPanel";
+import StructuredDataPanel from "./studios/StructuredDataPanel";
+import SnippetVaultPanel from "./studios/SnippetVaultPanel";
+import ClipboardDiffPanel from "./studios/ClipboardDiffPanel";
+import EncodingHashPanel from "./studios/EncodingHashPanel";
+import EnvSecretsPanel from "./studios/EnvSecretsPanel";
+import PortProcessPanel from "./studios/PortProcessPanel";
+import DockerWorkbenchPanel from "./studios/DockerWorkbenchPanel";
 
 export type SidebarTab =
 	| "explorer"
@@ -101,6 +122,16 @@ export type SidebarTab =
 	| "binary-inspector"
 	| "code-lens"
 	| "task-runner"
+	| "bookmarks"
+	| "markdown-preview"
+	| "regex-sandbox"
+	| "structured-data"
+	| "snippet-vault"
+	| "clipboard-diff"
+	| "encoding-tools"
+	| "env-studio"
+	| "port-process"
+	| "docker-studio"
 	| "ai"
 	| "antigravity"
 	| "search"
@@ -116,7 +147,12 @@ export interface SidebarProps {
 	workspaceRoot: string;
 	activeFile: string | null;
 	activeText: string;
+	cursorLine: number;
 	activeIsCpp: boolean;
+	sanitizerPreset: CppSanitizerPreset;
+	onSelectSanitizerPreset: (preset: CppSanitizerPreset) => void;
+	onApplyActiveText: (newText: string) => void;
+	onJumpLine: (line: number) => void;
 	hasStudioSlot: (slotId: string) => boolean;
 	onRunInTerminal: (command: string, cwd: string) => Promise<void>;
 	onToast: (msg: string) => void;
@@ -453,6 +489,16 @@ export default function Sidebar(props: SidebarProps) {
 		{ id: "binary-inspector", label: "PE / ELF Binary & Hex Inspector (金石)", icon: Binary },
 		{ id: "code-lens", label: "Git Blame, Complexity & TODO Radar (玄鑑)", icon: Radar },
 		{ id: "task-runner", label: "Task Runner & Build Script Matrix (列陣)", icon: ListChecks },
+		{ id: "bookmarks", label: "Workspace Bookmarks & Pins Studio (書籤)", icon: Bookmark },
+		{ id: "markdown-preview", label: "Live Markdown Preview & TOC Studio (閣覽)", icon: BookOpenText },
+		{ id: "regex-sandbox", label: "Regex Sandbox & Replace Workshop (正則)", icon: Regex },
+		{ id: "structured-data", label: "JSON / YAML / Config Tree Studio (玉簡)", icon: Braces },
+		{ id: "snippet-vault", label: "Custom Snippet Vault & Templates (秘笈)", icon: Code2 },
+		{ id: "clipboard-diff", label: "Clipboard Ring & Text Diff Studio (雙璧)", icon: ClipboardList },
+		{ id: "encoding-tools", label: "Encoder, Crypto Hash & JWT Tools (天算)", icon: Hash },
+		{ id: "env-studio", label: "Workspace .env & Secrets Studio (秘鑰)", icon: ShieldCheck },
+		{ id: "port-process", label: "Local Ports & Process Monitor (海脈)", icon: Cpu },
+		{ id: "docker-studio", label: "Docker & Container Workbench (方舟)", icon: Container },
 		{ id: "ai", label: "Longwang Oracle BYOK AI Chat (天機)", icon: MessageSquareCode },
 		{ id: "antigravity", label: "Antigravity ACP Agent (天行)", icon: Bot },
 		{ id: "search", label: "C++23 Sea Search (尋龍)", icon: Search },
@@ -561,6 +607,7 @@ export default function Sidebar(props: SidebarProps) {
 				<Show when={props.activeTab === "cpp"}>
 					<CppKilnPanel
 						activeFile={props.activeFile}
+						activeText={props.activeText}
 						activeIsCpp={props.activeIsCpp}
 						cppExtensionEnabled={props.cppExtensionEnabled}
 						gdbExtensionEnabled={props.gdbExtensionEnabled}
@@ -573,6 +620,9 @@ export default function Sidebar(props: SidebarProps) {
 						onSelectCompiler={props.onSelectCompiler}
 						cppStandard={props.cppStandard}
 						onSelectCppStandard={props.onSelectCppStandard}
+						sanitizerPreset={props.sanitizerPreset}
+						onSelectSanitizerPreset={props.onSelectSanitizerPreset}
+						onApplyActiveText={props.onApplyActiveText}
 						debugState={props.debugState}
 						breakpoints={props.breakpoints}
 						runConfigs={props.cppRunConfigs}
@@ -1212,6 +1262,167 @@ export default function Sidebar(props: SidebarProps) {
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<TaskRunnerPanel
+							workspaceRoot={props.workspaceRoot}
+							onRunInTerminal={props.onRunInTerminal}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "bookmarks"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-bookmarks")}
+						extensionId="longwang.ui-bookmarks-outline"
+						title="Bookmarks Studio"
+						description="Persistent SQLite line-accurate bookmarks and notes across files."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<BookmarksPanel
+							workspaceRoot={props.workspaceRoot}
+							activeFile={props.activeFile}
+							cursorLine={props.cursorLine}
+							onOpenFile={props.onOpenFile}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "markdown-preview"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-markdown-preview")}
+						extensionId="longwang.ui-markdown-preview"
+						title="Markdown Preview Studio"
+						description="Live Markdown previewer with clickable TOC outline and HTML export."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<MarkdownPreviewPanel
+							activeFile={props.activeFile}
+							activeText={props.activeText}
+							onJumpLine={props.onJumpLine}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "regex-sandbox"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-regex-sandbox")}
+						extensionId="longwang.ui-regex-sandbox"
+						title="Regex Sandbox Workshop"
+						description="Live regex tester, capture group table, and one-click replace on active buffer."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<RegexSandboxPanel
+							activeFile={props.activeFile}
+							activeText={props.activeText}
+							onApplyText={props.onApplyActiveText}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "structured-data"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-structured-data")}
+						extensionId="longwang.ui-json-yaml-toml"
+						title="JSON / YAML Structured Data Studio"
+						description="JSON validator, formatter, key sorter, dot-path query, and YAML converter."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<StructuredDataPanel
+							activeFile={props.activeFile}
+							activeText={props.activeText}
+							onApplyText={props.onApplyActiveText}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "snippet-vault"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-snippet-vault")}
+						extensionId="longwang.ui-snippet-vault"
+						title="Custom Snippet Vault"
+						description="Reusable SQLite snippet library across languages with instant editor insert."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<SnippetVaultPanel
+							workspaceRoot={props.workspaceRoot}
+							activeText={props.activeText}
+							onInsertCode={(code) => {
+								if (props.onInsertAiCode) props.onInsertAiCode(code);
+							}}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "clipboard-diff"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-clipboard-diff")}
+						extensionId="longwang.ui-diff-clipboard"
+						title="Clipboard Ring & Text Diff Studio"
+						description="Capture clipboard/buffer clips into a ring history and compare any two snippets."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<ClipboardDiffPanel
+							activeText={props.activeText}
+							onInsertCode={(code) => {
+								if (props.onInsertAiCode) props.onInsertAiCode(code);
+							}}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "encoding-tools"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-encoding-tools")}
+						extensionId="longwang.ui-hex-encoding"
+						title="Encoder, Crypto Hash & JWT Tools"
+						description="Base64, URL, Hex, MD5/SHA-256/SHA-512, JWT decoder, Epoch converter, and UUIDs."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<EncodingHashPanel onToast={props.onToast} />
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "env-studio"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-env-studio")}
+						extensionId="longwang.ui-env-secrets"
+						title="Workspace .env Studio"
+						description="Discover and edit .env files, compare against .env.example, and mask secrets."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<EnvSecretsPanel
+							workspaceRoot={props.workspaceRoot}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "port-process"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-port-process")}
+						extensionId="longwang.ui-port-process"
+						title="Local Ports & Process Monitor"
+						description="Live host TCP listening ports, PIDs, memory usage, and kill action."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<PortProcessPanel onToast={props.onToast} />
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "docker-studio"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-docker-studio")}
+						extensionId="longwang.ui-docker-containers"
+						title="Docker & Container Workbench"
+						description="Inspect containers, images, logs, and Compose projects using host Docker/Podman."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<DockerWorkbenchPanel
 							workspaceRoot={props.workspaceRoot}
 							onRunInTerminal={props.onRunInTerminal}
 							onToast={props.onToast}

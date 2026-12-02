@@ -4,8 +4,10 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type {
 	CppBuildResult,
@@ -14,6 +16,7 @@ import type {
 	CppSymbolLocation,
 	LspDiagnostic,
 } from "../shared/rpcSchema";
+import type { CppSanitizerPreset } from "../shared/studioTypes";
 import type { ResolvedCompiler } from "../shared/toolchainTypes";
 import { getCppOutline, listWorkspaceFiles } from "./nativeCore";
 import { resolveGnuStdFlag, resolveToolchains } from "./toolchainResolver";
@@ -161,28 +164,47 @@ export function groupCppDiagnosticsByFile(
 	return map;
 }
 
-async function runCommandInEnv(
+export async function runCommandInEnv(
 	cmdLine: string,
 	cwd: string,
 	vcvarsPath?: string | null,
 ): Promise<{ exitCode: number; output: string }> {
-	const wrapped = vcvarsPath
-		? `call "${vcvarsPath}" > nul && ${cmdLine}`
-		: cmdLine;
-	const proc = Bun.spawn(["cmd.exe", "/c", wrapped], {
-		cwd,
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	const [stdoutText, stderrText, exitCode] = await Promise.all([
-		new Response(proc.stdout).text(),
-		new Response(proc.stderr).text(),
-		proc.exited,
-	]);
-	return {
-		exitCode,
-		output: [stdoutText, stderrText].filter(Boolean).join("\n"),
-	};
+	// Write a transient .cmd script so Bun.spawn does not escape quotes with backslashes on Windows cmd.exe /c.
+	const scriptPath = join(
+		tmpdir(),
+		`longwang-cmd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.cmd`,
+	);
+	const cleanVcvars = vcvarsPath
+		? vcvarsPath.trim().replace(/^"(.*)"$/, "$1")
+		: null;
+	const lines = ["@echo off"];
+	if (cleanVcvars) {
+		lines.push(`call "${cleanVcvars}" > nul || exit /b %ERRORLEVEL%`);
+	}
+	lines.push(cmdLine);
+	writeFileSync(scriptPath, `${lines.join("\r\n")}\r\n`, "utf8");
+	try {
+		const proc = Bun.spawn(["cmd.exe", "/d", "/c", scriptPath], {
+			cwd,
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [stdoutText, stderrText, exitCode] = await Promise.all([
+			new Response(proc.stdout).text(),
+			new Response(proc.stderr).text(),
+			proc.exited,
+		]);
+		return {
+			exitCode,
+			output: [stdoutText, stderrText].filter(Boolean).join("\n"),
+		};
+	} finally {
+		try {
+			unlinkSync(scriptPath);
+		} catch {
+			// Ignore cleanup failures
+		}
+	}
 }
 
 function pickCompiler(
@@ -321,6 +343,7 @@ export async function compileAndRunSingleCpp(
 	preferredCompilerId?: string,
 	cppStandard: "c++23" | "c++20" | "c++17" = "c++23",
 	args = "",
+	sanitizerPreset: CppSanitizerPreset = "none",
 ): Promise<CppBuildResult> {
 	const t0 = performance.now();
 	const { compiler } = pickCompiler(preferredCompilerId);
@@ -352,12 +375,26 @@ export async function compileAndRunSingleCpp(
 					? "/std:c++20"
 					: "/std:c++17";
 		const stdFlag = isC ? "/std:c17" : `${msvcStd} /EHsc`;
-		cmd = `cl.exe /nologo ${stdFlag} /W4 /utf-8 "${filePath}" /Fe:"${outExe}" && "${outExe}"${argSuffix}`;
+		const extraFlag =
+			sanitizerPreset === "asan-ubsan"
+				? "/fsanitize=address /Zi /Od"
+				: sanitizerPreset === "perf-o3"
+					? "/O2 /GL"
+					: "";
+		cmd = `cl.exe /nologo ${stdFlag} ${extraFlag} /W4 /utf-8 "${filePath}" /Fe:"${outExe}" && "${outExe}"${argSuffix}`;
 		vcvars = compiler.vcvarsPath;
 	} else {
 		const driver = isC && compiler.cPath ? compiler.cPath : compiler.cxxPath;
 		const stdFlag = isC ? "-std=c11" : resolveGnuStdFlag(driver, cppStandard);
-		cmd = `"${driver}" ${stdFlag} -Wall -Wextra "${filePath}" -o "${outExe}" && "${outExe}"${argSuffix}`;
+		const extraFlag =
+			sanitizerPreset === "asan-ubsan"
+				? "-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
+				: sanitizerPreset === "tsan"
+					? "-fsanitize=thread -g -O1"
+					: sanitizerPreset === "perf-o3"
+						? "-O3 -march=native"
+						: "";
+		cmd = `"${driver}" ${stdFlag} ${extraFlag} -Wall -Wextra "${filePath}" -o "${outExe}" && "${outExe}"${argSuffix}`;
 	}
 
 	const { exitCode, output } = await runCommandInEnv(cmd, dir, vcvars);

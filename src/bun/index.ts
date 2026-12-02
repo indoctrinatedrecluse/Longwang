@@ -59,6 +59,22 @@ import { discoverWorkspaceTasks, runWorkspaceTaskCaptured } from "./studioTaskRu
 import { discoverWorkspaceTests, runWorkspaceTests } from "./studioTestExplorer";
 import { compileCppExplorer, runPolyglotFile } from "./polyglotRunner";
 import {
+	analyzeCppIncludeGraph,
+	ensurePragmaOnceHeader,
+	inspectCppStructLayouts,
+	probeAndRunCppScratchpad,
+	runCppStaticAnalysis,
+} from "./cppAdvancedIde";
+import {
+	computeEncodingTransforms,
+	discoverEnvFiles,
+	getDockerWorkbenchSnapshot,
+	getHostSystemTelemetry,
+	killHostProcess,
+	runDockerCliAction,
+	saveEnvFileVars,
+} from "./studioPolyglotExtras";
+import {
 	NativeConPty,
 	NativePieceTable,
 	evalWren,
@@ -594,12 +610,13 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return runCppCTests(rootPath);
 			},
 
-			cppRunSingle: async ({ filePath, preferredCompilerId, cppStandard, args }) => {
+			cppRunSingle: async ({ filePath, preferredCompilerId, cppStandard, args, sanitizerPreset }) => {
 				const res = await compileAndRunSingleCpp(
 					filePath,
 					preferredCompilerId,
 					cppStandard,
 					args ?? "",
+					sanitizerPreset ?? "none",
 				);
 				const grouped = groupCppDiagnosticsByFile(res.diagnostics);
 				for (const [fp, diagnostics] of Object.entries(grouped)) {
@@ -1325,6 +1342,82 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 					command,
 					cwd: cwd || workspaceRoot || process.cwd(),
 				});
+			},
+			// 10 Additional Polyglot Studios + 5 C++ IDE Features (v0.4.0)
+			studioBookmarksList: ({ rootPath }) => {
+				return { items: store.listBookmarks(rootPath || workspaceRoot || process.cwd()) };
+			},
+			studioBookmarkSave: ({ item }) => {
+				return { items: store.saveBookmark(item) };
+			},
+			studioBookmarkDelete: ({ rootPath, id }) => {
+				return { items: store.deleteBookmark(rootPath || workspaceRoot || process.cwd(), id) };
+			},
+			studioSnippetsList: ({ rootPath }) => {
+				return { items: store.listUserSnippets(rootPath || workspaceRoot || process.cwd()) };
+			},
+			studioSnippetSave: ({ item }) => {
+				return { items: store.saveUserSnippet(item) };
+			},
+			studioSnippetDelete: ({ rootPath, id }) => {
+				return { items: store.deleteUserSnippet(rootPath || workspaceRoot || process.cwd(), id) };
+			},
+			studioEncodeTransform: ({ input }) => {
+				return computeEncodingTransforms(input);
+			},
+			studioEnvList: ({ rootPath }) => {
+				return { files: discoverEnvFiles(rootPath || workspaceRoot || process.cwd()) };
+			},
+			studioEnvSave: ({ filePath, vars }) => {
+				return saveEnvFileVars(filePath, vars);
+			},
+			studioSysTelemetry: () => {
+				return getHostSystemTelemetry();
+			},
+			studioSysKillPid: ({ pid }) => {
+				return killHostProcess(pid);
+			},
+			studioDockerSnapshot: ({ rootPath }) => {
+				return getDockerWorkbenchSnapshot(rootPath || workspaceRoot || process.cwd());
+			},
+			studioDockerAction: ({ rootPath, args }) => {
+				return runDockerCliAction(rootPath || workspaceRoot || process.cwd(), args);
+			},
+			cppStaticAnalyze: async ({ filePath, rootPath, autoFix }) => {
+				const res = await runCppStaticAnalysis({
+					filePath,
+					workspaceRoot: rootPath || workspaceRoot || process.cwd(),
+					autoFix,
+				});
+				if (res.findings.length > 0) {
+					try {
+						rpc.send.lspDiagnostics({
+							filePath,
+							diagnostics: res.findings.map((f) => ({
+								line: Math.max(0, f.line - 1),
+								col: Math.max(0, f.col - 1),
+								endLine: Math.max(0, f.line - 1),
+								endCol: Math.max(1, f.col + 12),
+								severity: f.severity,
+								message: `[${f.tool}:${f.checkId}] ${f.message}`,
+								source: f.tool,
+							})),
+						});
+					} catch {}
+				}
+				return res;
+			},
+			cppIncludeGraph: ({ filePath, rootPath }) => {
+				return analyzeCppIncludeGraph(filePath, rootPath || workspaceRoot || process.cwd());
+			},
+			cppEnsurePragmaOnce: ({ filePath }) => {
+				return ensurePragmaOnceHeader(filePath);
+			},
+			cppStructLayout: ({ source }) => {
+				return { layouts: inspectCppStructLayouts(source) };
+			},
+			cppScratchpadRun: (params) => {
+				return probeAndRunCppScratchpad(params);
 			},
 		},
 	},

@@ -31,9 +31,18 @@ import type {
 	BinaryFileEntry,
 	BinaryInspectionResult,
 	CmakeDepsSnapshot,
+	CppIncludeGraphResult,
+	CppSanitizerPreset,
+	CppScratchpadResult,
+	CppStaticAnalysisResult,
+	CppStructLayout,
 	DbDataSourceItem,
 	DbQueryResult,
 	DbTableSchema,
+	DockerWorkbenchSnapshot,
+	EditorBookmarkItem,
+	EncodingTransformResult,
+	EnvFileSnapshot,
 	FileComplexityMetrics,
 	GdbDisasmLine,
 	GdbRegisterEntry,
@@ -42,10 +51,12 @@ import type {
 	GitBlameLineInfo,
 	GitGhStudioSnapshot,
 	ProfilerResult,
+	SystemTelemetrySnapshot,
 	TestExecutionResult,
 	TestFrameworkId,
 	TestSuiteDiscoveryResult,
 	TodoRadarItem,
+	UserSnippetItem,
 	WorkspaceTaskItem,
 } from "./studioTypes";
 import type { LongwangTheme } from "./themeTypes";
@@ -386,6 +397,7 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					preferredCompilerId?: string;
 					cppStandard?: "c++23" | "c++20" | "c++17";
 					args?: string;
+					sanitizerPreset?: CppSanitizerPreset;
 				};
 				response: CppBuildResult;
 			};
@@ -943,6 +955,85 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 			studioTaskRunCaptured: {
 				params: { command: string; cwd: string };
 				response: { ok: boolean; exitCode: number; elapsedMs: number; output: string };
+			};
+			// 10 Additional Polyglot Studios + 5 C++ IDE Features (v0.4.0)
+			studioBookmarksList: {
+				params: { rootPath: string };
+				response: { items: EditorBookmarkItem[] };
+			};
+			studioBookmarkSave: {
+				params: { item: EditorBookmarkItem };
+				response: { items: EditorBookmarkItem[] };
+			};
+			studioBookmarkDelete: {
+				params: { rootPath: string; id: string };
+				response: { items: EditorBookmarkItem[] };
+			};
+			studioSnippetsList: {
+				params: { rootPath: string };
+				response: { items: UserSnippetItem[] };
+			};
+			studioSnippetSave: {
+				params: { item: UserSnippetItem };
+				response: { items: UserSnippetItem[] };
+			};
+			studioSnippetDelete: {
+				params: { rootPath: string; id: string };
+				response: { items: UserSnippetItem[] };
+			};
+			studioEncodeTransform: {
+				params: { input: string };
+				response: EncodingTransformResult;
+			};
+			studioEnvList: {
+				params: { rootPath: string };
+				response: { files: EnvFileSnapshot[] };
+			};
+			studioEnvSave: {
+				params: { filePath: string; vars: Array<{ key: string; value: string }> };
+				response: { ok: boolean; error?: string };
+			};
+			studioSysTelemetry: {
+				params: undefined;
+				response: SystemTelemetrySnapshot;
+			};
+			studioSysKillPid: {
+				params: { pid: number };
+				response: { ok: boolean; error?: string };
+			};
+			studioDockerSnapshot: {
+				params: { rootPath: string };
+				response: DockerWorkbenchSnapshot;
+			};
+			studioDockerAction: {
+				params: { rootPath: string; args: string[] };
+				response: { ok: boolean; output: string };
+			};
+			cppStaticAnalyze: {
+				params: { filePath: string; rootPath: string; autoFix?: boolean };
+				response: CppStaticAnalysisResult;
+			};
+			cppIncludeGraph: {
+				params: { filePath: string; rootPath: string };
+				response: CppIncludeGraphResult;
+			};
+			cppEnsurePragmaOnce: {
+				params: { filePath: string };
+				response: { ok: boolean; updatedText?: string };
+			};
+			cppStructLayout: {
+				params: { source: string };
+				response: { layouts: CppStructLayout[] };
+			};
+			cppScratchpadRun: {
+				params: {
+					code?: string;
+					probeMacrosOnly?: boolean;
+					cppStandard?: "c++23" | "c++20" | "c++17";
+					sanitizerPreset?: CppSanitizerPreset;
+					preferredCompilerId?: string;
+				};
+				response: CppScratchpadResult;
 			};
 		};
 		messages: Record<never, unknown>;

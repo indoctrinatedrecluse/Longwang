@@ -44,6 +44,12 @@ export const BUILTIN_EXTENSIONS: BuiltinExtensionTemplate[] = [
 			"mingw",
 			"clang-format",
 			"cpp-intel",
+			"clang-tidy",
+			"cppcheck",
+			"sanitizers:asan-ubsan-tsan",
+			"include-graph",
+			"struct-layout",
+			"cpp-scratchpad",
 		],
 		contributions: {
 			languages: [
@@ -1379,6 +1385,346 @@ export const BUILTIN_EXTENSIONS: BuiltinExtensionTemplate[] = [
 				{
 					id: "open-studio-task-runner",
 					title: "Studio: Open Task Runner & Build Matrix",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-bookmarks-outline",
+		name: "Workspace Bookmarks & Code Pins Studio",
+		hanzi: "龍宮書籤",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Persistent SQLite line-accurate workspace bookmarks with custom notes, filter search, and instant cross-file navigation.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-bookmarks-outline",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-bookmarks", "editor:bookmarks"],
+		capabilities: ["ui:general", "bookmarks:persistent"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-bookmarks",
+					title: "Bookmarks Studio",
+					location: "sidebar",
+					mode: "both",
+					description: "Persistent cross-file line bookmarks and annotated notes",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-bookmarks",
+					title: "Studio: Open Workspace Bookmarks",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-markdown-preview",
+		name: "Live Markdown Preview & TOC Studio",
+		hanzi: "文淵閣覽",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Real-time sanitized Markdown renderer with clickable Table of Contents navigation, word/reading-time telemetry, and HTML export.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-markdown-preview",
+		activationEvents: ["onLanguage:markdown"],
+		provides: ["ui-slot:sidebar-markdown-preview", "preview:markdown"],
+		capabilities: ["ui:general", "markdown:live-preview", "markdown:toc"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-markdown-preview",
+					title: "Markdown Preview",
+					location: "sidebar",
+					mode: "both",
+					description: "Live Markdown document & README/CHANGELOG previewer",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-markdown-preview",
+					title: "Studio: Open Live Markdown Preview",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-regex-sandbox",
+		name: "Regex Sandbox & Replace Workshop",
+		hanzi: "玄機正則",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Interactive regular expression matcher, capture group inspector, flag toggles, and live search/replace across active buffer or custom input.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-regex-sandbox",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-regex-sandbox", "search:regex-sandbox"],
+		capabilities: ["ui:general", "regex:groups", "regex:replace"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-regex-sandbox",
+					title: "Regex Sandbox",
+					location: "sidebar",
+					mode: "both",
+					description: "Live regex pattern tester, capture table & buffer replace",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-regex-sandbox",
+					title: "Studio: Open Regex Sandbox Workshop",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-json-yaml-toml",
+		name: "JSON / YAML / Config Tree Studio",
+		hanzi: "玉簡結構",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Validates, formats, minifies, sorts keys, queries dot-paths, visualizes AST structure, and converts between JSON, YAML, and ENV formats.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-json-yaml-toml",
+		activationEvents: ["onLanguage:json", "onLanguage:yaml"],
+		provides: ["ui-slot:sidebar-structured-data", "formatter:json"],
+		capabilities: ["ui:general", "json:tree", "yaml:convert", "jsonpath"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-structured-data",
+					title: "Structured Data",
+					location: "sidebar",
+					mode: "both",
+					description: "JSON/YAML validator, converter, tree & dot-path query",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-structured-data",
+					title: "Studio: Open JSON / YAML Structured Data Studio",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-snippet-vault",
+		name: "Polyglot Snippet Vault & Templates",
+		hanzi: "錦囊秘笈",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"SQLite-persisted custom snippet vault across languages with instant editor insertion, clipboard capture, and one-click pack management.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 105,
+		sourcePath: "builtin://ui-snippet-vault",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-snippet-vault", "snippets:cpp"],
+		capabilities: ["ui:general", "snippets:vault", "snippets:custom"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-snippet-vault",
+					title: "Snippet Vault",
+					location: "sidebar",
+					mode: "both",
+					description: "Reusable SQLite snippet library across any language",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-snippet-vault",
+					title: "Studio: Open Custom Snippet Vault",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-diff-clipboard",
+		name: "Clipboard Ring & Text Diff Studio",
+		hanzi: "雙璧對照",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Persistent snippet/clipboard ring paired with an inline line-by-line unified diff comparer across any two clips or active buffers.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-diff-clipboard",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-clipboard-diff", "ui:diff-ring"],
+		capabilities: ["ui:general", "clipboard:ring", "diff:unified"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-clipboard-diff",
+					title: "Clipboard & Diff",
+					location: "sidebar",
+					mode: "both",
+					description: "Clipboard ring history & instant two-pane text diff",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-clipboard-diff",
+					title: "Studio: Open Clipboard Ring & Diff Studio",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-hex-encoding",
+		name: "Encoder, Cryptographic Hash & JWT Tools",
+		hanzi: "天算密碼",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Live Base64, URL, HTML Entity, Hex, MD5/SHA-1/SHA-256/SHA-512 hashing, JWT claim inspector, Epoch timestamp converter, and UUID v4 generator.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-hex-encoding",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-encoding-tools", "crypto:hashes"],
+		capabilities: ["ui:general", "encode:base64", "hash:sha256", "jwt:decode"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-encoding-tools",
+					title: "Encode & Hash",
+					location: "sidebar",
+					mode: "both",
+					description: "Base64, URL, Hex, Hashes, JWT decoder & UUIDs",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-encoding-tools",
+					title: "Studio: Open Encoder, Hash & JWT Tools",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-env-secrets",
+		name: "Workspace .env & Environment Studio",
+		hanzi: "秘鑰玄庫",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Discovers workspace .env/.env.example files, audits missing keys against .env.example, masks/reveals secrets, edits keys cleanly, and launches ConPTY with env.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-env-secrets",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-env-studio", "env:manager"],
+		capabilities: ["ui:general", "env:dotenv", "env:audit"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-env-studio",
+					title: ".env Studio",
+					location: "sidebar",
+					mode: "both",
+					description: "Manage .env files, compare .env.example & audit duplicates",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-env-studio",
+					title: "Studio: Open .env & Environment Manager",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-port-process",
+		name: "Local Ports & Process Monitor",
+		hanzi: "海脈監察",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Real-time host TCP listening port explorer, PID/process memory & CPU monitor, filter search, and direct process terminate control.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-port-process",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-port-process", "sys:telemetry"],
+		capabilities: ["ui:general", "net:ports", "os:processes"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-port-process",
+					title: "Ports & Procs",
+					location: "sidebar",
+					mode: "both",
+					description: "Inspect listening TCP ports, PIDs & kill runaway processes",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-port-process",
+					title: "Studio: Open Local Ports & Process Monitor",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-docker-containers",
+		name: "Docker & Container Workbench",
+		hanzi: "方舟容器",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Detects docker/podman CLI, discovers workspace Dockerfiles/Compose files, manages containers/images, streams logs, and opens container shells in ConPTY.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-docker-containers",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-docker-studio", "cli:docker"],
+		capabilities: ["ui:general", "docker:containers", "docker:compose"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-docker-studio",
+					title: "Docker Studio",
+					location: "sidebar",
+					mode: "both",
+					description: "Containers, images, logs & Compose lifecycle manager",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-docker-studio",
+					title: "Studio: Open Docker & Container Workbench",
 				},
 			],
 		},

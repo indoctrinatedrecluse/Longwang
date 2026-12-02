@@ -29,6 +29,8 @@ const COMMON_TOOL_DIRS = [
 	"C:\\Program Files\\Git\\usr\\bin",
 	"C:\\Program Files\\GitHub CLI",
 	"C:\\Program Files (x86)\\GitHub CLI",
+	"C:\\Program Files\\Docker\\Docker\\resources\\bin",
+	"C:\\Program Files\\Cppcheck",
 	"C:\\vcpkg",
 	join(USER_HOME, "vcpkg"),
 	"C:\\Program Files\\PowerShell\\7",
@@ -350,6 +352,9 @@ export function resolveToolchains(
 	);
 	const dumpbin = resolveExecutable(["dumpbin.exe", "dumpbin"], vsExtraDirs);
 	const clang = resolveExecutable(["clang++.exe", "clang.exe", "clang++"], vsExtraDirs);
+	const clangTidy = resolveExecutable(["clang-tidy.exe", "clang-tidy"], vsExtraDirs);
+	const cppcheck = resolveExecutable(["cppcheck.exe", "cppcheck"]);
+	const docker = resolveExecutable(["docker.exe", "podman.exe", "docker", "podman"]);
 	const git = resolveExecutable(["git.exe", "git"]);
 	const gh = resolveExecutable(["gh.exe", "gh"]);
 	const vcpkgExtra = process.env.VCPKG_ROOT ? [process.env.VCPKG_ROOT] : [];
@@ -439,6 +444,9 @@ export function resolveToolchains(
 		duckdbPath: duckdb?.path ?? null,
 		sqlite3Path: sqlite3?.path ?? null,
 		clangPath: clang?.path ?? null,
+		clangTidyPath: clangTidy?.path ?? null,
+		cppcheckPath: cppcheck?.path ?? null,
+		dockerPath: docker?.path ?? null,
 		languageToolchains,
 		searchedPaths: [...vsExtraDirs, ...COMMON_TOOL_DIRS],
 	};

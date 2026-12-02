@@ -351,3 +351,182 @@ export interface GdbDisasmLine {
 	offset?: number;
 	inst: string;
 }
+
+// ---------------------------------------------------------------------------
+// 10 Additional General-Purpose (Polyglot) UI Studios (v0.4.0)
+// ---------------------------------------------------------------------------
+export interface EditorBookmarkItem {
+	id: string;
+	workspaceRoot: string;
+	filePath: string;
+	line: number;
+	label: string;
+	note: string;
+	createdAt: number;
+}
+
+export interface UserSnippetItem {
+	id: string;
+	workspaceRoot: string;
+	label: string;
+	language: string;
+	prefix: string;
+	body: string;
+	description: string;
+	updatedAt: number;
+}
+
+export interface EncodingTransformResult {
+	base64Encode: string;
+	base64Decode: string;
+	urlEncode: string;
+	urlDecode: string;
+	hexEncode: string;
+	htmlEscape: string;
+	md5: string;
+	sha1: string;
+	sha256: string;
+	sha512: string;
+	jwtDecoded?: string;
+}
+
+export interface EnvVarRow {
+	key: string;
+	value: string;
+	line: number;
+	missingInEnv?: boolean;
+}
+
+export interface EnvFileSnapshot {
+	filePath: string;
+	relPath: string;
+	vars: EnvVarRow[];
+	missingFromExample: string[];
+	duplicateKeys: string[];
+}
+
+export interface HostPortEntry {
+	localAddress: string;
+	localPort: number;
+	state: string;
+	pid: number;
+	processName: string;
+}
+
+export interface HostProcessEntry {
+	pid: number;
+	name: string;
+	cpuSeconds: number;
+	memoryMb: number;
+}
+
+export interface SystemTelemetrySnapshot {
+	ports: HostPortEntry[];
+	processes: HostProcessEntry[];
+	error?: string;
+}
+
+export interface DockerContainerItem {
+	id: string;
+	name: string;
+	image: string;
+	status: string;
+	state: string;
+	ports: string;
+}
+
+export interface DockerImageItem {
+	id: string;
+	repository: string;
+	tag: string;
+	size: string;
+}
+
+export interface DockerWorkbenchSnapshot {
+	dockerPath: string | null;
+	daemonRunning: boolean;
+	composeFiles: string[];
+	dockerfiles: string[];
+	containers: DockerContainerItem[];
+	images: DockerImageItem[];
+	error?: string;
+}
+
+// ---------------------------------------------------------------------------
+// 5 C++ IDE Advanced Features (v0.4.0)
+// ---------------------------------------------------------------------------
+export type CppSanitizerPreset =
+	| "none"
+	| "asan-ubsan"
+	| "tsan"
+	| "perf-o3";
+
+export interface CppStaticFinding {
+	tool: "clang-tidy" | "cppcheck";
+	filePath: string;
+	line: number;
+	col: number;
+	severity: "error" | "warning" | "info";
+	checkId: string;
+	message: string;
+}
+
+export interface CppStaticAnalysisResult {
+	ok: boolean;
+	toolUsed: string;
+	elapsedMs: number;
+	findings: CppStaticFinding[];
+	rawOutput: string;
+}
+
+export interface CppIncludeNode {
+	header: string;
+	resolvedPath: string | null;
+	system: boolean;
+	depth: number;
+	line: number;
+	cycle?: boolean;
+	hasHeaderGuard?: boolean;
+}
+
+export interface CppIncludeGraphResult {
+	rootFile: string;
+	rootHasPragmaOnce: boolean;
+	duplicateIncludes: string[];
+	nodes: CppIncludeNode[];
+}
+
+export interface CppStructFieldLayout {
+	name: string;
+	typeName: string;
+	offset: number;
+	size: number;
+	align: number;
+	paddingBefore: number;
+}
+
+export interface CppStructLayout {
+	structName: string;
+	totalSize: number;
+	alignment: number;
+	tailPadding: number;
+	source: "compiler" | "abi-model";
+	fields: CppStructFieldLayout[];
+}
+
+export interface CppFeatureProbeItem {
+	macro: string;
+	label: string;
+	value: string;
+	supported: boolean;
+}
+
+export interface CppScratchpadResult {
+	ok: boolean;
+	compilerUsed: string;
+	exitCode: number;
+	elapsedMs: number;
+	stdout: string;
+	stderr: string;
+	featureProbes?: CppFeatureProbeItem[];
+}

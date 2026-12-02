@@ -44,6 +44,16 @@ import {
 	buildInlineCompletionPrompt,
 	cleanInlineCompletionText,
 } from "../src/bun/aiInlineCompletion";
+import {
+	analyzeCppIncludeGraph,
+	inspectCppStructLayouts,
+	probeAndRunCppScratchpad,
+} from "../src/bun/cppAdvancedIde";
+import {
+	computeEncodingTransforms,
+	discoverEnvFiles,
+	getDockerWorkbenchSnapshot,
+} from "../src/bun/studioPolyglotExtras";
 import { inspectBinaryFile } from "../src/bun/studioBinaryInspector";
 import { inspectCmakeAndDependencies } from "../src/bun/studioCmakeDeps";
 import { computeFileMetrics, scanWorkspaceTodoRadar } from "../src/bun/studioCodeLens";
@@ -948,5 +958,110 @@ describe("v0.4.0 Functional UI Studio Extensions & Engines", () => {
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
+	}, 25_000);
+});
+
+describe("10 Additional Polyglot Studios & 5 C++ IDE Features (v0.4.0)", () => {
+	test("registers all 10 new polyglot studio UI slots, bookmarks/snippets SQLite CRUD, encoding/JWT, .env audit, Docker snapshot", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-poly10-"));
+		const dbDir = join(dir, "db");
+		const extDir = join(dir, "exts");
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dbDir);
+			const mgr = new ExtensionManager(store, extDir);
+			const res = mgr.scanAll(resolve(process.cwd()));
+			const slots = new Set(res.resolution.resolvedUiSlots.map((s) => s.id));
+			for (const s of [
+				"sidebar-bookmarks",
+				"sidebar-markdown-preview",
+				"sidebar-regex-sandbox",
+				"sidebar-structured-data",
+				"sidebar-snippet-vault",
+				"sidebar-clipboard-diff",
+				"sidebar-encoding-tools",
+				"sidebar-env-studio",
+				"sidebar-port-process",
+				"sidebar-docker-studio",
+			]) {
+				expect(slots.has(s)).toBe(true);
+			}
+			expect(
+				res.resolution.conflicts.some((c) => c.resourceName === "snippets:cpp"),
+			).toBe(true);
+
+			const tc = resolveToolchains();
+			expect("dockerPath" in tc && "clangTidyPath" in tc && "cppcheckPath" in tc).toBe(true);
+
+			const bms = store.saveBookmark({
+				id: "bm-1",
+				workspaceRoot: dir,
+				filePath: join(dir, "main.cpp"),
+				line: 42,
+				label: "Entrypoint",
+				note: "Check args",
+				createdAt: 100,
+			});
+			expect(bms.length).toBe(1);
+			expect(store.deleteBookmark(dir, "bm-1")).toEqual([]);
+
+			const snips = store.saveUserSnippet({
+				id: "sn-1",
+				workspaceRoot: dir,
+				label: "Fast IO",
+				language: "cpp",
+				prefix: "fastio",
+				body: "std::ios::sync_with_stdio(false);",
+				description: "test",
+				updatedAt: 100,
+			});
+			expect(snips.length).toBe(1);
+			expect(store.deleteUserSnippet(dir, "sn-1")).toEqual([]);
+
+			const jwtPayload = Buffer.from(JSON.stringify({ sub: "dragon" })).toString("base64url");
+			const jwtHdr = Buffer.from(JSON.stringify({ alg: "HS256" })).toString("base64url");
+			const enc = computeEncodingTransforms(`${jwtHdr}.${jwtPayload}.sig`);
+			expect(enc.sha256.length).toBe(64);
+			expect(enc.jwtDecoded).toContain("dragon");
+
+			writeFileSync(join(dir, ".env.example"), "API_KEY=\nPORT=8080\n", "utf8");
+			writeFileSync(join(dir, ".env"), "API_KEY=secret\n", "utf8");
+			const envs = discoverEnvFiles(dir);
+			const mainEnv = envs.find((e) => e.relPath === ".env");
+			expect(mainEnv?.missingFromExample).toContain("PORT");
+
+			const dock = getDockerWorkbenchSnapshot(dir);
+			expect(Array.isArray(dock.containers)).toBe(true);
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	}, 20_000);
+
+	test("analyzes C++ struct ABI padding, recursive #include graph, and compiles C++23 scratchpad macro probe", async () => {
+		const layouts = inspectCppStructLayouts(`
+struct DragonPacket {
+	char kind;
+	int payloadSize;
+	double timestamp;
+};`);
+		expect(layouts.length).toBe(1);
+		expect(layouts[0].structName).toBe("DragonPacket");
+		expect(layouts[0].totalSize).toBe(16);
+		expect(layouts[0].alignment).toBe(8);
+		expect(layouts[0].fields[1].paddingBefore).toBe(3);
+
+		const repoRoot = resolve(process.cwd());
+		const ig = analyzeCppIncludeGraph(
+			join(repoRoot, "native", "src", "longwang_core.cpp"),
+			repoRoot,
+		);
+		expect(ig.nodes.length).toBeGreaterThanOrEqual(1);
+
+		const probe = await probeAndRunCppScratchpad({ probeMacrosOnly: true });
+		expect(probe.ok).toBe(true);
+		expect((probe.featureProbes?.length ?? 0) >= 4).toBe(true);
 	}, 25_000);
 });
