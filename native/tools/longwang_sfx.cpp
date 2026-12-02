@@ -12,14 +12,18 @@
 #include <dwmapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <tlhelp32.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -101,15 +105,106 @@ static void post_status(HWND hwnd, const wchar_t* text, int percent) {
     PostMessageW(hwnd, WM_APP_PROGRESS, static_cast<WPARAM>(percent), reinterpret_cast<LPARAM>(copy));
 }
 
-static bool run_wait_hidden(std::wstring cmdline, const std::wstring& cwd, DWORD* out_exit = nullptr) {
+static std::wstring get_system32_tool(const wchar_t* exe_name) {
+    wchar_t sys_dir[MAX_PATH]{};
+    const UINT n = GetSystemDirectoryW(sys_dir, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        return (fs::path(sys_dir) / exe_name).wstring();
+    }
+    return exe_name;
+}
+
+static std::wstring normalize_win_prefix(const std::wstring& raw) {
+    std::wstring out;
+    out.reserve(raw.size() + 1);
+    for (wchar_t ch : raw) {
+        out.push_back(ch == L'/' ? L'\\' : static_cast<wchar_t>(std::towlower(ch)));
+    }
+    while (out.size() > 3 && out.back() == L'\\') {
+        out.pop_back();
+    }
+    if (!out.empty() && out.back() != L'\\') {
+        out.push_back(L'\\');
+    }
+    return out;
+}
+
+static std::wstring utf8_to_wide(const std::string& utf8) {
+    if (utf8.empty()) return L"";
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (needed <= 0) {
+        std::wstring fallback;
+        for (unsigned char c : utf8) fallback.push_back(static_cast<wchar_t>(c));
+        return fallback;
+    }
+    std::wstring wide(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), needed);
+    return wide;
+}
+
+static std::wstring escape_ps_single_quoted(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size() + 8);
+    for (wchar_t ch : s) {
+        if (ch == L'\'') out += L"''";
+        else out.push_back(ch);
+    }
+    return out;
+}
+
+static bool run_wait_hidden(std::wstring cmdline, const std::wstring& cwd, DWORD* out_exit = nullptr, std::string* out_captured = nullptr) {
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE readPipe = nullptr;
+    HANDLE writePipe = nullptr;
+    if (out_captured) {
+        if (CreatePipe(&readPipe, &writePipe, &sa, 0)) {
+            SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+        } else {
+            readPipe = nullptr;
+            writePipe = nullptr;
+        }
+    }
+
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
+    if (writePipe) {
+        si.dwFlags |= STARTF_USESTDHANDLES;
+        si.hStdOutput = writePipe;
+        si.hStdError = writePipe;
+        si.hStdInput = nullptr;
+    }
+
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cwd.empty() ? nullptr : cwd.c_str(), &si, &pi)) {
+    if (!CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, writePipe != nullptr, CREATE_NO_WINDOW, nullptr, cwd.empty() ? nullptr : cwd.c_str(), &si, &pi)) {
+        if (readPipe) CloseHandle(readPipe);
+        if (writePipe) CloseHandle(writePipe);
         return false;
     }
+
+    if (writePipe) {
+        CloseHandle(writePipe);
+        writePipe = nullptr;
+    }
+
+    if (readPipe && out_captured) {
+        out_captured->clear();
+        char buf[4096];
+        DWORD bytesRead = 0;
+        while (ReadFile(readPipe, buf, sizeof(buf), &bytesRead, nullptr) && bytesRead > 0) {
+            out_captured->append(buf, bytesRead);
+            if (out_captured->size() > 8192) break;
+        }
+        CloseHandle(readPipe);
+        readPipe = nullptr;
+    } else if (readPipe) {
+        CloseHandle(readPipe);
+    }
+
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
@@ -117,6 +212,105 @@ static bool run_wait_hidden(std::wstring cmdline, const std::wstring& cwd, DWORD
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;
+}
+
+static void terminate_processes_in_dir(const fs::path& install_dir) {
+    const DWORD self_pid = GetCurrentProcessId();
+    std::vector<std::wstring> prefixes;
+    prefixes.push_back(normalize_win_prefix(install_dir.wstring()));
+    std::error_code ec;
+    const auto canon = fs::weakly_canonical(install_dir, ec);
+    if (!ec) {
+        const auto canon_prefix = normalize_win_prefix(canon.wstring());
+        if (canon_prefix != prefixes[0]) prefixes.push_back(canon_prefix);
+    }
+
+    struct ProcInfo {
+        DWORD pid;
+        DWORD ppid;
+        std::wstring normPath;
+    };
+    std::vector<ProcInfo> procs;
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                if (pe.th32ProcessID == 0 || pe.th32ProcessID == self_pid) continue;
+                std::wstring norm;
+                HANDLE hQ = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+                if (hQ) {
+                    wchar_t img[MAX_PATH * 4]{};
+                    DWORD sz = MAX_PATH * 4;
+                    if (QueryFullProcessImageNameW(hQ, 0, img, &sz) && sz > 0) {
+                        norm = normalize_win_prefix(std::wstring(img, sz));
+                    }
+                    CloseHandle(hQ);
+                }
+                procs.push_back({pe.th32ProcessID, pe.th32ParentProcessID, std::move(norm)});
+            } while (Process32NextW(snap, &pe));
+        }
+        CloseHandle(snap);
+    }
+
+    std::unordered_set<DWORD> to_kill;
+    for (const auto& p : procs) {
+        if (p.normPath.empty()) continue;
+        for (const auto& pref : prefixes) {
+            if (p.normPath.size() >= pref.size() && p.normPath.compare(0, pref.size(), pref) == 0) {
+                to_kill.insert(p.pid);
+                break;
+            }
+        }
+    }
+
+    // Expand to child processes spawned by executables in install_dir (e.g., WebView2 / ConPTY hosts)
+    bool added = true;
+    while (added) {
+        added = false;
+        for (const auto& p : procs) {
+            if (to_kill.count(p.pid) == 0 && to_kill.count(p.ppid) > 0) {
+                to_kill.insert(p.pid);
+                added = true;
+            }
+        }
+    }
+
+    std::vector<HANDLE> waited;
+    for (DWORD pid : to_kill) {
+        HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+        if (h) {
+            TerminateProcess(h, 0);
+            waited.push_back(h);
+        }
+    }
+    if (!waited.empty()) {
+        WaitForMultipleObjects(static_cast<DWORD>(std::min<size_t>(waited.size(), MAXIMUM_WAIT_OBJECTS)), waited.data(), TRUE, 3000);
+        for (HANDLE h : waited) CloseHandle(h);
+        Sleep(300);
+    }
+
+    // Also run clean tree kill for launcher.exe without bogus cmd redirection flags
+    const std::wstring taskkill = get_system32_tool(L"taskkill.exe");
+    std::string ignored;
+    DWORD tk_exit = 0;
+    run_wait_hidden(L"\"" + taskkill + L"\" /F /T /IM launcher.exe", L"", &tk_exit, &ignored);
+    if (!to_kill.empty() || tk_exit == 0) {
+        Sleep(250);
+    }
+}
+
+static void clear_readonly_in_dir(const fs::path& dir) {
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
+         it != fs::recursive_directory_iterator(); ++it) {
+        const DWORD attrs = GetFileAttributesW(it->path().c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY)) {
+            SetFileAttributesW(it->path().c_str(), attrs & ~FILE_ATTRIBUTE_READONLY);
+        }
+    }
 }
 
 static std::wstring get_known_folder(REFKNOWNFOLDERID id) {
@@ -199,7 +393,8 @@ static bool perform_install(
     bool create_start_menu,
     bool launch_after,
     HWND progress_hwnd,
-    std::wstring& out_error
+    std::wstring& out_error,
+    bool register_uninstall = true
 ) {
     auto report = [&](const wchar_t* msg, int pct) {
         if (progress_hwnd) post_status(progress_hwnd, msg, pct);
@@ -213,8 +408,9 @@ static bool perform_install(
         return false;
     }
 
-    // Stop running Longwang launcher gracefully before overwriting
-    run_wait_hidden(L"taskkill /F /IM launcher.exe >nul 2>&1", install_dir.wstring());
+    // Stop every running Longwang process (launcher.exe, bin\bun.exe, WebView2 children) inside install_dir before overwriting
+    terminate_processes_in_dir(install_dir);
+    clear_readonly_in_dir(install_dir);
 
     report(L"Extracting embedded Longwang package payload...", 28);
     const fs::path temp_zip = fs::temp_directory_path(ec) /
@@ -239,11 +435,53 @@ static bool perform_install(
     }
 
     report(L"Unpacking C++23 core, WebView bundle, and backdrop media...", 55);
+    const std::wstring sys_tar = get_system32_tool(L"tar.exe");
+    const std::wstring tar_cmd =
+        L"\"" + sys_tar + L"\" -xf \"" + temp_zip.wstring() + L"\" -C \"" + install_dir.wstring() + L"\"";
+
     DWORD tar_exit = 1;
-    if (!run_wait_hidden(L"tar.exe -xf \"" + temp_zip.wstring() + L"\"", install_dir.wstring(), &tar_exit) || tar_exit != 0) {
-        fs::remove(temp_zip, ec);
-        out_error = L"Extraction via tar.exe failed (exit " + std::to_wstring(tar_exit) + L").";
-        return false;
+    std::string tar_output;
+    bool extracted =
+        run_wait_hidden(tar_cmd, install_dir.wstring(), &tar_exit, &tar_output) && tar_exit == 0;
+
+    if (!extracted) {
+        // Retry once after ensuring child handles have released and clearing any remaining read-only attributes
+        terminate_processes_in_dir(install_dir);
+        clear_readonly_in_dir(install_dir);
+        Sleep(450);
+        tar_exit = 1;
+        tar_output.clear();
+        extracted =
+            run_wait_hidden(tar_cmd, install_dir.wstring(), &tar_exit, &tar_output) && tar_exit == 0;
+    }
+
+    if (!extracted) {
+        // Fallback to Windows PowerShell Expand-Archive -Force if bsdtar failed (e.g., locked ACL/shim or non-standard tar.exe)
+        report(L"Retrying extraction via PowerShell archive engine...", 62);
+        const std::wstring ps_exe = get_system32_tool(L"WindowsPowerShell\\v1.0\\powershell.exe");
+        const std::wstring ps_cmd =
+            L"\"" + ps_exe + L"\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" +
+            escape_ps_single_quoted(temp_zip.wstring()) + L"' -DestinationPath '" +
+            escape_ps_single_quoted(install_dir.wstring()) + L"' -Force\"";
+        DWORD ps_exit = 1;
+        std::string ps_output;
+        extracted =
+            run_wait_hidden(ps_cmd, install_dir.wstring(), &ps_exit, &ps_output) && ps_exit == 0;
+        if (!extracted) {
+            fs::remove(temp_zip, ec);
+            std::wstring detail = utf8_to_wide(tar_output);
+            if (!ps_output.empty()) {
+                if (!detail.empty()) detail += L"\n";
+                detail += utf8_to_wide(ps_output);
+            }
+            if (detail.size() > 480) detail.resize(480);
+            out_error = L"Extraction failed (tar exit " + std::to_wstring(tar_exit) +
+                L", Expand-Archive exit " + std::to_wstring(ps_exit) + L").";
+            if (!detail.empty()) {
+                out_error += L"\n\nDetails:\n" + detail;
+            }
+            return false;
+        }
     }
     fs::remove(temp_zip, ec);
 
@@ -257,23 +495,25 @@ static bool perform_install(
         icon_target = uninstaller_path;
     }
 
-    report(L"Installing Uninstaller & Windows Control Panel entry...", 78);
-    fs::copy_file(self_path, uninstaller_path, fs::copy_options::overwrite_existing, ec);
+    if (register_uninstall) {
+        report(L"Installing Uninstaller & Windows Control Panel entry...", 78);
+        fs::copy_file(self_path, uninstaller_path, fs::copy_options::overwrite_existing, ec);
 
-    HKEY hKey = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, UNINSTALL_REG_KEY, 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
-        reg_set_sz(hKey, L"DisplayName", L"Longwang");
-        reg_set_sz(hKey, L"DisplayVersion", LONGWANG_APP_VERSION);
-        reg_set_sz(hKey, L"Publisher", L"Abhishek Mitra (indoctrinatedrecluse)");
-        reg_set_sz(hKey, L"URLInfoAbout", L"https://github.com/indoctrinatedrecluse/Longwang");
-        reg_set_sz(hKey, L"DisplayIcon", icon_target.wstring());
-        reg_set_sz(hKey, L"InstallLocation", install_dir.wstring());
-        reg_set_sz(hKey, L"UninstallString", L"\"" + uninstaller_path.wstring() + L"\" --uninstall");
-        reg_set_sz(hKey, L"QuietUninstallString", L"\"" + uninstaller_path.wstring() + L"\" --uninstall --silent");
-        reg_set_dword(hKey, L"NoModify", 1);
-        reg_set_dword(hKey, L"NoRepair", 1);
-        reg_set_dword(hKey, L"EstimatedSize", static_cast<DWORD>(compute_dir_kb(install_dir)));
-        RegCloseKey(hKey);
+        HKEY hKey = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, UNINSTALL_REG_KEY, 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
+            reg_set_sz(hKey, L"DisplayName", L"Longwang");
+            reg_set_sz(hKey, L"DisplayVersion", LONGWANG_APP_VERSION);
+            reg_set_sz(hKey, L"Publisher", L"Abhishek Mitra (indoctrinatedrecluse)");
+            reg_set_sz(hKey, L"URLInfoAbout", L"https://github.com/indoctrinatedrecluse/Longwang");
+            reg_set_sz(hKey, L"DisplayIcon", icon_target.wstring());
+            reg_set_sz(hKey, L"InstallLocation", install_dir.wstring());
+            reg_set_sz(hKey, L"UninstallString", L"\"" + uninstaller_path.wstring() + L"\" --uninstall");
+            reg_set_sz(hKey, L"QuietUninstallString", L"\"" + uninstaller_path.wstring() + L"\" --uninstall --silent");
+            reg_set_dword(hKey, L"NoModify", 1);
+            reg_set_dword(hKey, L"NoRepair", 1);
+            reg_set_dword(hKey, L"EstimatedSize", static_cast<DWORD>(compute_dir_kb(install_dir)));
+            RegCloseKey(hKey);
+        }
     }
 
     report(L"Creating requested shortcuts...", 90);
@@ -353,7 +593,7 @@ static int perform_uninstall(bool silent) {
         }
     }
 
-    run_wait_hidden(L"taskkill /F /IM launcher.exe >nul 2>&1", L"");
+    terminate_processes_in_dir(install_dir);
     std::error_code ec;
     const std::wstring desktop = get_known_folder(FOLDERID_Desktop);
     if (!desktop.empty()) fs::remove(fs::path(desktop) / L"Longwang.lnk", ec);
@@ -615,10 +855,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool uninstallMode = false;
     bool silentMode = false;
+    bool shortcutsEnabled = true;
+    bool launchAfterInstall = true;
+    bool registerUninstall = true;
+    std::wstring overrideDir;
     if (argv) {
         for (int i = 1; i < argc; ++i) {
             if (_wcsicmp(argv[i], L"--uninstall") == 0) uninstallMode = true;
-            if (_wcsicmp(argv[i], L"--silent") == 0 || _wcsicmp(argv[i], L"/S") == 0) silentMode = true;
+            else if (_wcsicmp(argv[i], L"--silent") == 0 || _wcsicmp(argv[i], L"/S") == 0) silentMode = true;
+            else if (_wcsicmp(argv[i], L"--no-shortcuts") == 0) shortcutsEnabled = false;
+            else if (_wcsicmp(argv[i], L"--no-launch") == 0) launchAfterInstall = false;
+            else if (_wcsicmp(argv[i], L"--no-register") == 0) registerUninstall = false;
+            else if (_wcsicmp(argv[i], L"--dir") == 0 && i + 1 < argc) overrideDir = argv[++i];
         }
         LocalFree(argv);
     }
@@ -656,7 +904,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
 
     if (silentMode) {
         std::wstring err;
-        bool ok = perform_install(self_path, trailer, default_install_dir(), true, true, true, nullptr, err);
+        const fs::path dest = overrideDir.empty() ? fs::path(default_install_dir()) : fs::path(overrideDir);
+        bool ok = perform_install(
+            self_path,
+            trailer,
+            dest,
+            shortcutsEnabled,
+            shortcutsEnabled,
+            launchAfterInstall,
+            nullptr,
+            err,
+            registerUninstall
+        );
         return ok ? 0 : 1;
     }
 

@@ -33,8 +33,11 @@ try {
     if (Test-Path $StagingRoot) { Remove-Item $StagingRoot -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $StagingRoot | Out-Null
 
+    $SysTar = Join-Path $env:SystemRoot "System32\tar.exe"
+    $TarExe = if (Test-Path $SysTar) { $SysTar } else { "tar.exe" }
+
     Write-Host "[1/3] Unpacking runtime application payload from $TarZst ..." -ForegroundColor Cyan
-    tar.exe -xf $TarZst -C $StagingRoot
+    & $TarExe -xf $TarZst -C $StagingRoot
     if ($LASTEXITCODE -ne 0) {
         throw "tar.exe failed extracting $TarZst (exit $LASTEXITCODE)"
     }
@@ -65,7 +68,7 @@ try {
     # 2. Build true standalone portable archive
     $OutPortableZip = Join-Path $OutDir "Longwang-$Tag-win-x64-portable.zip"
     if (Test-Path $OutPortableZip) { Remove-Item $OutPortableZip -Force }
-    tar.exe -a -cf $OutPortableZip -C $AppDir .
+    & $TarExe -a -cf $OutPortableZip -C $AppDir .
     if ($LASTEXITCODE -ne 0) {
         Compress-Archive -Path "$AppDir\*" -DestinationPath $OutPortableZip -Force
     }

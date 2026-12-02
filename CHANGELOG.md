@@ -13,6 +13,9 @@ All notable changes to **Longwang (龍王)** are documented in this file.
   - Clearly labeled and enforced `Mode: Default (Write Auto · Cmd Ask)`, `Mode: Ask Everything`, `Mode: Read-Only (Inspect Only)`, and `Mode: YOLO (Auto All)` across both **Longwang Oracle (BYOK)** and **Antigravity ACP**, with active visual status tinting for `Read-Only` and `YOLO`.
 - **Antigravity ACP Manual Sign-In & CLI Setup Guide Modal (`AntigravityPanel.tsx`, `antigravityAcp.ts`, `Sidebar.tsx`)**:
   - Replaced the unreliable detached `"Sign In with Google"` button with a dedicated **Antigravity ACP Setup & Manual Sign-In Guide** modal (`Setup & Sign-In Guide` + inline **Install `agy` CLI** action when missing), complete with a direct download link (`https://antigravity.google/download`), copyable `agy acp --login` CLI command, one-click execution inside Longwang's built-in ConPTY terminal, executable picker, and Windows `.cmd` login quoting fixes.
+- **In-Place Auto-Updater & Installer Upgrade Fix (`native/tools/longwang_sfx.cpp`, `src/bun/updater.ts`, `scripts/package-installer.ps1`)**:
+  - Fixed `"Extraction via tar.exe failed (exit 1)"` during in-place upgrades (`v0.5.0` -> `v0.5.1`): removed broken `CreateProcessW` shell redirection (`>nul 2>&1`) on `taskkill`, added targeted Win32 process-tree termination for all processes & WebView2/ConPTY children running inside the install directory, cleared read-only file attributes before extraction, pinned extraction to `%SystemRoot%\System32\tar.exe` (preventing MSYS/Git GNU `tar.exe` conflicts), and added an automatic `PowerShell Expand-Archive -Force` fallback with stderr error diagnostics.
+  - Detached the auto-updater installer spawn with ignored stdio handles and unique temp filename fallback on `EBUSY`.
 
 ## [0.5.0] - 2026-12-02
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -1341,6 +1341,70 @@ describe("Longwang v0.5.0 Sovereign Licensing, Trial Gating & 24+ Languages", ()
 		const v51Notes = extractChangelogForVersion(changelog, "0.5.1");
 		expect(v51Notes).toContain("Final Synthesis Pass");
 		expect(v51Notes).toContain("Setup & Manual Sign-In Guide");
+		expect(v51Notes).toContain("longwang_sfx.cpp");
 		expect(v51Notes).not.toContain("Sovereign Licensing");
 	});
+
+	test("longwang_sfx upgrades cleanly over an active locked process and read-only files without tar exit 1", () => {
+		const sfxStubPath = resolve(process.cwd(), "native", "build", "longwang_sfx.exe");
+		const workDir = mkdtempSync(join(tmpdir(), "longwang-sfx-upgrade-"));
+		let runningProc: ReturnType<typeof Bun.spawn> | null = null;
+		try {
+			const installDir = join(workDir, "installed");
+			const payloadSrc = join(workDir, "payload");
+			mkdirSync(join(installDir, "bin"), { recursive: true });
+			mkdirSync(join(payloadSrc, "bin"), { recursive: true });
+
+			// Copy a real benign sleepable PE binary (timeout/bun or ping) into installDir\bin\dummy_app.exe and launch it so it locks its own binary in installDir
+			const sourceExe = resolve(process.env.SystemRoot ?? "C:\\Windows", "System32", "ping.exe");
+			const installedExe = join(installDir, "bin", "dummy_app.exe");
+			copyFileSync(sourceExe, installedExe);
+			writeFileSync(join(installDir, "version.txt"), "0.5.0-old", "utf8");
+			chmodSync(join(installDir, "version.txt"), 0o444);
+
+			// Prepare new v0.5.1 payload overwriting BOTH version.txt and dummy_app.exe
+			copyFileSync(sourceExe, join(payloadSrc, "bin", "dummy_app.exe"));
+			writeFileSync(join(payloadSrc, "version.txt"), "0.5.1-new", "utf8");
+
+			const payloadZip = join(workDir, "payload.zip");
+			const sysTar = resolve(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+			const tarPack = Bun.spawnSync([sysTar, "-a", "-cf", payloadZip, "-C", payloadSrc, "."]);
+			expect(tarPack.exitCode).toBe(0);
+
+			// Build real LWSFX02 self-extracting test installer
+			const setupExe = join(workDir, "TestSetup.exe");
+			const stubBytes = readFileSync(sfxStubPath);
+			const zipBytes = readFileSync(payloadZip);
+			const trailer = Buffer.alloc(24);
+			trailer.write("LWSFX02\0", 0, "ascii");
+			trailer.writeBigUInt64LE(BigInt(stubBytes.length), 8);
+			trailer.writeBigUInt64LE(BigInt(zipBytes.length), 16);
+			writeFileSync(setupExe, Buffer.concat([stubBytes, zipBytes, trailer]));
+
+			// Keep dummy_app.exe actively running inside installDir during upgrade
+			runningProc = Bun.spawn([installedExe, "-n", "30", "127.0.0.1"], {
+				stdout: "ignore",
+				stderr: "ignore",
+			});
+
+			const runSfx = Bun.spawnSync([
+				setupExe,
+				"--silent",
+				"--no-shortcuts",
+				"--no-launch",
+				"--no-register",
+				"--dir",
+				installDir,
+			]);
+			expect(runSfx.exitCode).toBe(0);
+			expect(readFileSync(join(installDir, "version.txt"), "utf8").trim()).toBe("0.5.1-new");
+		} finally {
+			try {
+				runningProc?.kill();
+			} catch {}
+			try {
+				rmSync(workDir, { recursive: true, force: true, maxRetries: 5 });
+			} catch {}
+		}
+	}, 20_000);
 });

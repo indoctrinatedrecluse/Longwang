@@ -144,10 +144,24 @@ export async function downloadAndOpenUpdate(
 		}
 		const updatesDir = join(tmpdir(), "longwang-updates");
 		mkdirSync(updatesDir, { recursive: true });
-		const targetPath = join(updatesDir, basename(asset.name));
-		writeFileSync(targetPath, bytes);
+		let targetPath = join(updatesDir, basename(asset.name));
+		try {
+			writeFileSync(targetPath, bytes);
+		} catch {
+			const extIdx = targetPath.lastIndexOf(".");
+			targetPath =
+				extIdx > 0
+					? `${targetPath.slice(0, extIdx)}-${Date.now()}${targetPath.slice(extIdx)}`
+					: `${targetPath}-${Date.now()}`;
+			writeFileSync(targetPath, bytes);
+		}
 		if (targetPath.toLowerCase().endsWith(".exe")) {
-			Bun.spawn([targetPath], { detached: true });
+			Bun.spawn([targetPath], {
+				detached: true,
+				stdin: "ignore",
+				stdout: "ignore",
+				stderr: "ignore",
+			});
 		} else {
 			try {
 				const { Utils } = await import("electrobun/main");
