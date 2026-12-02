@@ -2,6 +2,28 @@
 
 All notable changes to **Longwang (龍王)** are documented in this file.
 
+## [0.4.0] - 2026-12-02
+
+### Added
+- **Unified C++ Run Configurations & GDB/MI Debugger Upgrades (`cppIde.ts`, `cppDebugger.ts`, `CppKilnPanel.tsx`, `DebuggerPanel.tsx`)**:
+  - Added per-workspace SQLite-persisted **Run Configurations** (`active-file`, `cmake-target`, `executable`) with CLI arguments, working directory, build config (`Debug` / `Release` / `RelWithDebInfo`), and C++ standard selection.
+  - Added VS Code-style **Unified `Run` (`F5`)** button across the Dragon Kiln HUD, Editor Ribbon, and Command Palette (compiling active files directly or building targets and launching in ConPTY), plus clickable compiler diagnostic jump-links, **Debug Config**, breakpoint **Clear All**, **pinned auto-refreshing Watch expressions**, and raw GDB/MI console input.
+- **Optional BYOK Inline Ghost-Text Autocomplete (`aiInlineCompletion.ts`, `inlineGhost.ts`, `CodeMirrorPane.tsx`, `AiChatPanel.tsx`)**:
+  - Opt-in inline ghost completion toggle inside the AI Chat header (OFF by default) using the active DPAPI-encrypted BYOK provider and model via Vercel AI SDK (`Tab` to accept, `Esc` to dismiss, `Alt+\` to trigger).
+- **Resizable Workbench Panes & Wrap-Safe Responsive Bars (`App.tsx`, `Sidebar.tsx`, `TitleBar.tsx`, `EditorTabsBar.tsx`, `TerminalPanel.tsx`)**:
+  - Smooth draggable vertical sidebar resizer (`240px–620px`) and horizontal bottom terminal/problems resizer (`130px–540px`) persisted across restarts, plus `flex-wrap` downward-expanding toolbars with zero overlap or clipping.
+- **10 Full Functional UI-Based Studio Extensions (`builtinExtensions.ts`, `toolchainResolver.ts`, `src/bun/studio*.ts`, `src/mainview/components/studios/*`)**:
+  - **Git & GitHub CLI (`gh`) Studio** (`longwang.ui-git-gh-studio`): Commit graph, branch/stash manager, PRs/Issues/Releases, and live streaming **`gh run watch`**.
+  - **Debugging & Variable Watch Studio Pro** (`longwang.ui-debug-watch-studio`): Multi-thread switching, conditional breakpoints, live process memory hex reader, CPU registers, and `$pc` disassembly.
+  - **CTest & Polyglot Test Explorer** (`longwang.ui-test-explorer`): Test discovery & single/suite execution for CTest, Bun Test, Cargo, Go, and Pytest.
+  - **CMake Presets & C++ Dependency Studio** (`longwang.ui-cmake-presets`): `CMakePresets.json` generator/runner, toolchain flag audit, `find_package` / `FetchContent` / `vcpkg` / `Conan` integration.
+  - **Performance & Build Flame Profiler** (`longwang.ui-perf-profiler`): Clang `-ftime-trace` flamebars, Ninja `.ninja_log` bottleneck analyzer, and iterative micro-benchmarker.
+  - **REST / WebSocket API Scratchpad** (`longwang.ui-api-client`): HTTP REST runner with SQLite saved collections and live WebSocket frame console.
+  - **SQLite / CSV / DuckDB Data Studio** (`longwang.ui-db-browser`): Workspace database/CSV schema browser, interactive SQL query grid, and CSV/JSON export.
+  - **PE / ELF Binary & Hex Inspector** (`longwang.ui-binary-pe-inspector`): Pure-TS PE32/PE32+ header, section, import/export parser + `objdump`/`c++filt` disassembly + paginated hex dump.
+  - **Git Blame, Complexity & TODO Radar** (`longwang.ui-code-lens`): Per-line `git blame --line-porcelain` heat view, workspace `TODO`/`FIXME`/`BUG`/`HACK` scanner, and file complexity metrics.
+  - **Task Runner & Build Script Matrix** (`longwang.ui-task-runner`): Auto-discovers `package.json`, `.vscode/tasks.json`, `scripts/*.ps1`, CMake, Cargo/Go/Makefile, and SQLite custom tasks runnable in ConPTY.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added & Fixed

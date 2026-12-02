@@ -1,19 +1,29 @@
 import {
+	Activity,
+	Binary,
 	Blocks,
 	Bot,
 	ChevronDown,
 	ChevronRight,
+	Crosshair,
+	Database,
 	FileCode2,
 	FilePlus2,
 	Flame,
+	FlaskConical,
 	Folder,
 	FolderOpen,
 	FolderPlus,
 	GitBranch,
+	GitPullRequest,
+	Globe,
 	History,
+	ListChecks,
 	MessageSquareCode,
+	PackageCheck,
 	Palette,
 	Play,
+	Radar,
 	RefreshCw,
 	Search,
 	Sparkles,
@@ -42,6 +52,7 @@ import type {
 } from "../../shared/extensionTypes";
 import type {
 	CppAssemblyResult,
+	CppRunConfig,
 	DebugSessionState,
 	GitRepoSummary,
 } from "../../shared/ideTypes";
@@ -64,11 +75,32 @@ import CppKilnPanel from "./CppKilnPanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import GitPanel from "./GitPanel";
 import ThemesPanel from "./ThemesPanel";
+import StudioGate from "./studios/StudioGate";
+import GitGhStudioPanel from "./studios/GitGhStudioPanel";
+import DebugWatchStudioPanel from "./studios/DebugWatchStudioPanel";
+import TestExplorerPanel from "./studios/TestExplorerPanel";
+import CmakeDepsPanel from "./studios/CmakeDepsPanel";
+import PerfProfilerPanel from "./studios/PerfProfilerPanel";
+import ApiClientPanel from "./studios/ApiClientPanel";
+import DbBrowserPanel from "./studios/DbBrowserPanel";
+import BinaryInspectorPanel from "./studios/BinaryInspectorPanel";
+import CodeLensPanel from "./studios/CodeLensPanel";
+import TaskRunnerPanel from "./studios/TaskRunnerPanel";
 
 export type SidebarTab =
 	| "explorer"
 	| "cpp"
 	| "git"
+	| "gh-studio"
+	| "debug-studio"
+	| "test-explorer"
+	| "cmake-presets"
+	| "perf-profiler"
+	| "api-client"
+	| "db-browser"
+	| "binary-inspector"
+	| "code-lens"
+	| "task-runner"
 	| "ai"
 	| "antigravity"
 	| "search"
@@ -80,9 +112,14 @@ export type SidebarTab =
 export interface SidebarProps {
 	activeTab: SidebarTab;
 	onSelectTab: (tab: SidebarTab) => void;
+	widthPx?: number;
 	workspaceRoot: string;
 	activeFile: string | null;
+	activeText: string;
 	activeIsCpp: boolean;
+	hasStudioSlot: (slotId: string) => boolean;
+	onRunInTerminal: (command: string, cwd: string) => Promise<void>;
+	onToast: (msg: string) => void;
 	pieceStats: PieceTableStats | null;
 	loroMeta: { opCount: number; frontiersCount: number; peerId: string };
 	snapshots: CrdtSnapshotRecord[];
@@ -140,11 +177,20 @@ export interface SidebarProps {
 	onSearchCppSymbol: (symbol: string) => Promise<CppSymbolLocation[]>;
 	onRunExecutableInPty: (exePath: string, args: string) => Promise<void>;
 	onStartDebug: () => Promise<void>;
+	onStartDebugConfig: () => Promise<void>;
 	onDebugAction: (
 		action: "continue" | "stepOver" | "stepInto" | "stepOut" | "stop",
 	) => Promise<void>;
 	onDebugEval: (expr: string) => Promise<string>;
+	onDebugConsoleCmd: (cmd: string) => Promise<void>;
 	onRemoveBreakpoint: (filePath: string, line: number) => void;
+	onClearBreakpoints: () => void;
+	cppRunConfigs: CppRunConfig[];
+	activeCppRunConfigId: string;
+	onSelectCppRunConfig: (id: string) => void;
+	onSaveCppRunConfig: (config: CppRunConfig) => Promise<void>;
+	onDeleteCppRunConfig: (id: string) => Promise<void>;
+	onUnifiedCppRun: () => Promise<void>;
 	onExploreCpp: (
 		mode: "assembly" | "preprocessed",
 		optLevel: "-O0" | "-O1" | "-O2" | "-O3",
@@ -225,6 +271,13 @@ export interface SidebarProps {
 	onPickAcpBinary: () => Promise<void>;
 	onLaunchAcpLogin: () => Promise<{ ok: boolean; message: string }>;
 	onInsertAiCode?: (code: string) => void;
+	inlineAiEnabled: boolean;
+	onToggleInlineAi: (
+		enabled: boolean,
+		providerId: AiProviderId,
+		modelId: string,
+	) => void;
+	onInlineAiConfigChange: (providerId: AiProviderId, modelId: string) => void;
 }
 
 export default function Sidebar(props: SidebarProps) {
@@ -390,6 +443,16 @@ export default function Sidebar(props: SidebarProps) {
 		{ id: "explorer", label: "Palace Explorer (檔案)", icon: FolderOpen },
 		{ id: "cpp", label: "Dragon Kiln C/C++23 IDE (龍窯)", icon: Flame },
 		{ id: "git", label: "East Sea Git SCM (版控)", icon: GitBranch },
+		{ id: "gh-studio", label: "Git & GitHub CLI (gh run watch) Studio (雲帆)", icon: GitPullRequest },
+		{ id: "debug-studio", label: "Debugging & Variable Watch Studio Pro (玄鏡)", icon: Crosshair },
+		{ id: "test-explorer", label: "CTest & Polyglot Test Explorer (試劍)", icon: FlaskConical },
+		{ id: "cmake-presets", label: "CMake Presets & C++ Packages (匯流)", icon: PackageCheck },
+		{ id: "perf-profiler", label: "Performance & -ftime-trace Profiler (風火)", icon: Activity },
+		{ id: "api-client", label: "REST / WebSocket API Scratchpad (傳書)", icon: Globe },
+		{ id: "db-browser", label: "SQLite / CSV / DuckDB Studio (數海)", icon: Database },
+		{ id: "binary-inspector", label: "PE / ELF Binary & Hex Inspector (金石)", icon: Binary },
+		{ id: "code-lens", label: "Git Blame, Complexity & TODO Radar (玄鑑)", icon: Radar },
+		{ id: "task-runner", label: "Task Runner & Build Script Matrix (列陣)", icon: ListChecks },
 		{ id: "ai", label: "Longwang Oracle BYOK AI Chat (天機)", icon: MessageSquareCode },
 		{ id: "antigravity", label: "Antigravity ACP Agent (天行)", icon: Bot },
 		{ id: "search", label: "C++23 Sea Search (尋龍)", icon: Search },
@@ -408,7 +471,7 @@ export default function Sidebar(props: SidebarProps) {
 		<aside class="flex h-full shrink-0 border-r border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass">
 			<nav
 				aria-label="Workbench panels"
-				class="w-11 flex flex-col items-center py-2 gap-1.5 border-r border-[var(--lw-border)] bg-[var(--lw-bg-void)]"
+				class="w-11 flex flex-col items-center py-2 gap-1.5 border-r border-[var(--lw-border)] bg-[var(--lw-bg-void)] overflow-y-auto lw-scroll shrink-0"
 			>
 				<For each={navItems}>
 					{(item) => {
@@ -421,7 +484,7 @@ export default function Sidebar(props: SidebarProps) {
 								aria-label={item.label}
 								aria-pressed={active()}
 								onClick={() => props.onSelectTab(item.id)}
-								class={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
+								class={`w-8 h-8 shrink-0 rounded-md flex items-center justify-center transition-colors ${
 									active()
 										? item.id === "cpp"
 											? "bg-[color-mix(in_srgb,var(--lw-amber)_20%,transparent)] text-[var(--lw-amber)] border border-[color-mix(in_srgb,var(--lw-amber)_45%,transparent)]"
@@ -436,9 +499,14 @@ export default function Sidebar(props: SidebarProps) {
 				</For>
 			</nav>
 
-			<div class="w-76 flex flex-col min-w-0 h-full">
+			<div
+				style={{
+					width: `${Math.max(220, Math.min(640, props.widthPx ?? 304))}px`,
+				}}
+				class="max-w-[75vw] flex flex-col min-w-0 h-full overflow-hidden"
+			>
 				<Show when={props.activeTab === "explorer"}>
-					<div class="px-3 py-2 border-b border-[var(--lw-border)] flex items-center justify-between gap-2">
+					<div class="px-3 py-2 border-b border-[var(--lw-border)] flex flex-wrap items-center justify-between gap-2">
 						<div class="min-w-0">
 							<div class="text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
 								East Sea Workspace
@@ -507,10 +575,20 @@ export default function Sidebar(props: SidebarProps) {
 						onSelectCppStandard={props.onSelectCppStandard}
 						debugState={props.debugState}
 						breakpoints={props.breakpoints}
+						runConfigs={props.cppRunConfigs}
+						activeRunConfigId={props.activeCppRunConfigId}
+						onSelectRunConfig={props.onSelectCppRunConfig}
+						onSaveRunConfig={props.onSaveCppRunConfig}
+						onDeleteRunConfig={props.onDeleteCppRunConfig}
+						onUnifiedRun={props.onUnifiedCppRun}
 						onStartDebug={props.onStartDebug}
+						onStartDebugConfig={props.onStartDebugConfig}
 						onDebugAction={props.onDebugAction}
 						onDebugEval={props.onDebugEval}
+						onDebugConsoleCmd={props.onDebugConsoleCmd}
 						onRemoveBreakpoint={props.onRemoveBreakpoint}
+						onClearBreakpoints={props.onClearBreakpoints}
+						workspaceRoot={props.workspaceRoot}
 						onExploreCpp={props.onExploreCpp}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 						onOpenFile={props.onOpenFile}
@@ -915,6 +993,9 @@ export default function Sidebar(props: SidebarProps) {
 								props.onApproveAgentTool("ai", approvalId, approved)
 							}
 							onInsertCode={props.onInsertAiCode}
+							inlineAiEnabled={props.inlineAiEnabled}
+							onToggleInlineAi={props.onToggleInlineAi}
+							onInlineAiConfigChange={props.onInlineAiConfigChange}
 						/>
 					</Show>
 				</Show>
@@ -967,6 +1048,175 @@ export default function Sidebar(props: SidebarProps) {
 							onInsertCode={props.onInsertAiCode}
 						/>
 					</Show>
+				</Show>
+
+				<Show when={props.activeTab === "gh-studio"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-git-gh")}
+						extensionId="longwang.ui-git-gh-studio"
+						title="Git & GitHub CLI Studio"
+						description="Commit graph visualizer, branches, stashes, and live gh run watch CI/CD monitor."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<GitGhStudioPanel
+							workspaceRoot={props.workspaceRoot}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "debug-studio"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-debug-studio")}
+						extensionId="longwang.ui-debug-watch-studio"
+						title="Debugging & Watch Studio Pro"
+						description="Multi-thread GDB/MI inspector, conditional breakpoints, live memory hex reader, CPU registers & disassembly."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<DebugWatchStudioPanel
+							state={props.debugState}
+							activeFile={props.activeFile}
+							activeRunConfig={
+								props.cppRunConfigs.find((c) => c.id === props.activeCppRunConfigId) ?? null
+							}
+							breakpoints={props.breakpoints}
+							gdbAvailable={props.cppInfo?.toolchain.gdbPath ?? null}
+							onStart={props.onStartDebug}
+							onStartConfig={props.onStartDebugConfig}
+							onAction={props.onDebugAction}
+							onEval={props.onDebugEval}
+							onConsoleCmd={props.onDebugConsoleCmd}
+							onJump={(fp, ln) => props.onOpenFile(fp, ln, 1)}
+							onRemoveBreakpoint={props.onRemoveBreakpoint}
+							onClearBreakpoints={props.onClearBreakpoints}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "test-explorer"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-test-explorer")}
+						extensionId="longwang.ui-test-explorer"
+						title="Test Explorer"
+						description="Unified CTest, Bun Test, Cargo, Go, and Pytest discovery & test runner."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<TestExplorerPanel
+							workspaceRoot={props.workspaceRoot}
+							onOpenFile={props.onOpenFile}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "cmake-presets"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-cmake-presets")}
+						extensionId="longwang.ui-cmake-presets"
+						title="CMake Presets & C++ Packages"
+						description="CMakePresets.json orchestrator, toolchain audit, and vcpkg/Conan package browser."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<CmakeDepsPanel
+							workspaceRoot={props.workspaceRoot}
+							onOpenFile={props.onOpenFile}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "perf-profiler"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-perf-profiler")}
+						extensionId="longwang.ui-perf-profiler"
+						title="Performance & Build Profiler"
+						description="Clang -ftime-trace flamecharts, Ninja .ninja_log timing breakdown, and micro-benchmarks."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<PerfProfilerPanel
+							workspaceRoot={props.workspaceRoot}
+							activeFile={props.activeFile}
+							activeIsCpp={props.activeIsCpp}
+							cppStandard={props.cppStandard}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "api-client"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-api-client")}
+						extensionId="longwang.ui-api-client"
+						title="REST / WebSocket API Client"
+						description="Workspace-saved HTTP request runner and live WebSocket frame console."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<ApiClientPanel
+							workspaceRoot={props.workspaceRoot}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "db-browser"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-db-browser")}
+						extensionId="longwang.ui-db-browser"
+						title="SQLite / CSV / DuckDB Studio"
+						description="Schema inspector and interactive SQL query grid across workspace databases and CSV/TSV datasets."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<DbBrowserPanel
+							workspaceRoot={props.workspaceRoot}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "binary-inspector"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-binary-inspector")}
+						extensionId="longwang.ui-binary-pe-inspector"
+						title="PE / ELF Binary Inspector"
+						description="Inspect Windows PE32/PE32+ sections, DLL imports/exports, objdump disassembly, and raw hex pages."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<BinaryInspectorPanel workspaceRoot={props.workspaceRoot} />
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "code-lens"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-code-lens")}
+						extensionId="longwang.ui-code-lens"
+						title="Git Blame & TODO Radar"
+						description="Line-by-line git blame attribution, workspace TODO/FIXME/HACK/BUG radar, and complexity metrics."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<CodeLensPanel
+							workspaceRoot={props.workspaceRoot}
+							activeFile={props.activeFile}
+							activeText={props.activeText}
+							onOpenFile={props.onOpenFile}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "task-runner"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-task-runner")}
+						extensionId="longwang.ui-task-runner"
+						title="Task Runner Matrix"
+						description="Discover and execute package.json, .vscode/tasks.json, CMake, PowerShell, and custom tasks."
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<TaskRunnerPanel
+							workspaceRoot={props.workspaceRoot}
+							onRunInTerminal={props.onRunInTerminal}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
 				</Show>
 			</div>
 		</aside>

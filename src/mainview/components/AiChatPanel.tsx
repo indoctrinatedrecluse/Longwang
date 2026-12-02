@@ -57,6 +57,13 @@ export interface AiChatPanelProps {
 	onAbort: () => void;
 	onApprove: (approvalId: string, approved: boolean) => void;
 	onInsertCode?: (code: string) => void;
+	inlineAiEnabled: boolean;
+	onToggleInlineAi: (
+		enabled: boolean,
+		providerId: AiProviderId,
+		modelId: string,
+	) => void;
+	onInlineAiConfigChange: (providerId: AiProviderId, modelId: string) => void;
 }
 
 export default function AiChatPanel(props: AiChatPanelProps) {
@@ -87,6 +94,10 @@ export default function AiChatPanel(props: AiChatPanelProps) {
 		if (!models.includes(modelId())) {
 			setModelId(savedDefault && models.includes(savedDefault) ? savedDefault : (models[0] ?? ""));
 		}
+	});
+
+	createEffect(() => {
+		props.onInlineAiConfigChange(providerId(), modelId());
 	});
 
 	createEffect(() => {
@@ -144,12 +155,12 @@ export default function AiChatPanel(props: AiChatPanelProps) {
 	return (
 		<div class="h-full flex flex-col min-h-0">
 			<div class="p-2 border-b border-[var(--lw-border)] bg-[var(--lw-bg-void)]/65 space-y-2 shrink-0">
-				<div class="flex items-center justify-between gap-1.5">
-					<div class="flex items-center gap-1.5 text-xs font-semibold text-[var(--lw-amber)]">
-						<Sparkles class="w-3.5 h-3.5 text-[var(--lw-jade)]" />
-						<span>Longwang Oracle · BYOK</span>
+				<div class="flex flex-wrap items-center justify-between gap-1.5">
+					<div class="flex items-center gap-1.5 text-xs font-semibold text-[var(--lw-amber)] min-w-0">
+						<Sparkles class="w-3.5 h-3.5 text-[var(--lw-jade)] shrink-0" />
+						<span class="truncate">Longwang Oracle · BYOK</span>
 					</div>
-					<div class="flex items-center gap-1">
+					<div class="flex flex-wrap items-center gap-1">
 						<button
 							type="button"
 							title="Workspace Chat History"
@@ -183,6 +194,29 @@ export default function AiChatPanel(props: AiChatPanelProps) {
 							New
 						</button>
 					</div>
+				</div>
+
+				<div class="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded-[var(--lw-radius)] border border-[var(--lw-border)] bg-[var(--lw-bg-panel)]/70 text-[10.5px]">
+					<div class="min-w-0">
+						<span class="font-medium text-[var(--lw-text)]">Inline Autocomplete</span>
+						<span class="ml-1.5 text-[10px] text-[var(--lw-muted)] font-mono-code">
+							Tab / Alt+\
+						</span>
+					</div>
+					<button
+						type="button"
+						aria-pressed={props.inlineAiEnabled}
+						onClick={() =>
+							props.onToggleInlineAi(!props.inlineAiEnabled, providerId(), modelId())
+						}
+						class={`px-2 py-0.5 rounded font-mono-code text-[10px] font-semibold transition-colors shrink-0 ${
+							props.inlineAiEnabled
+								? "bg-[color-mix(in_srgb,var(--lw-jade)_22%,transparent)] text-[var(--lw-jade)] border border-[var(--lw-jade)]"
+								: "border border-[var(--lw-border)] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+						}`}
+					>
+						{props.inlineAiEnabled ? "ON · BYOK" : "OFF"}
+					</button>
 				</div>
 
 				<div class="grid grid-cols-2 gap-1.5">

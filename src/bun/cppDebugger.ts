@@ -3,6 +3,11 @@ import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import type { DebugSessionState, GdbFrame, GdbVariable } from "../shared/ideTypes";
+import type {
+	GdbDisasmLine,
+	GdbRegisterEntry,
+	GdbThreadInfo,
+} from "../shared/studioTypes";
 import { resolveGnuStdFlag, resolveToolchains } from "./toolchainResolver";
 
 function unescapeMi(raw: string): string {
@@ -35,6 +40,13 @@ export class CppDebuggerManager {
 	private onUpdate: (state: DebugSessionState) => void;
 	private pendingToken = 1;
 	private watchExprResolvers = new Map<number, (val: string) => void>();
+	private miQueryResolvers = new Map<
+		number,
+		(res: { status: "done" | "error"; body: string }) => void
+	>();
+	private bpNumbers = new Map<string, string>();
+	private bpTokenToKey = new Map<number, string>();
+	private registerNamesCache: string[] = [];
 
 	constructor(onUpdate: (state: DebugSessionState) => void) {
 		this.onUpdate = onUpdate;
@@ -65,8 +77,15 @@ export class CppDebuggerManager {
 	async start(
 		targetFileOrExe: string,
 		breakpoints: Array<{ filePath: string; line: number }>,
+		options?: {
+			args?: string;
+			cwd?: string;
+			cppStandard?: "c++23" | "c++20" | "c++17";
+		},
 	): Promise<DebugSessionState> {
 		await this.stop();
+		this.bpNumbers.clear();
+		this.bpTokenToKey.clear();
 
 		const tc = resolveToolchains();
 		const gdbPath = tc.gdbPath;
@@ -115,7 +134,7 @@ export class CppDebuggerManager {
 			const comp = Bun.spawnSync(
 				[
 					mingw.cxxPath,
-					resolveGnuStdFlag(mingw.cxxPath, "c++23"),
+					resolveGnuStdFlag(mingw.cxxPath, options?.cppStandard ?? "c++23"),
 					"-g",
 					"-O0",
 					targetFileOrExe,
@@ -159,7 +178,7 @@ export class CppDebuggerManager {
 		this.emit();
 
 		this.proc = Bun.spawn([gdbPath, "--interpreter=mi2", "--quiet", exePath], {
-			cwd: dirname(targetFileOrExe),
+			cwd: options?.cwd?.trim() || dirname(targetFileOrExe),
 			stdin: "pipe",
 			stdout: "pipe",
 			stderr: "pipe",
@@ -168,11 +187,15 @@ export class CppDebuggerManager {
 		this.readStream(this.proc.stdout);
 		this.readStream(this.proc.stderr);
 
+		if (options?.args?.trim()) {
+			const cleanArgs = options.args.trim().replace(/"/g, '\\"');
+			this.sendMi(`-exec-arguments ${cleanArgs}`);
+		}
+
 		// Insert user breakpoints or break at main if none provided
 		if (breakpoints.length > 0) {
 			for (const bp of breakpoints) {
-				const fp = bp.filePath.replace(/\\/g, "/");
-				this.sendMi(`-break-insert "${fp}:${bp.line}"`);
+				this.setBreakpoint(bp.filePath, bp.line);
 			}
 		} else {
 			this.sendMi("-break-insert main");
@@ -263,6 +286,23 @@ export class CppDebuggerManager {
 				return;
 			}
 
+			const queryCb = this.miQueryResolvers.get(tok);
+			if (queryCb) {
+				this.miQueryResolvers.delete(tok);
+				queryCb({ status: status as "done" | "error", body });
+				return;
+			}
+
+			const bpKey = this.bpTokenToKey.get(tok);
+			if (bpKey) {
+				this.bpTokenToKey.delete(tok);
+				if (status === "done") {
+					const num = extractField(body, "number");
+					if (num) this.bpNumbers.set(bpKey, num);
+				}
+				return;
+			}
+
 			if (body.startsWith("stack=[")) {
 				const frames: GdbFrame[] = [];
 				const frameRe = /frame=\{([^}]*)\}/g;
@@ -318,10 +358,211 @@ export class CppDebuggerManager {
 		this.sendMi("-exec-finish");
 	}
 
+	private normalizeBpKey(filePath: string, line: number): string {
+		return `${filePath.replace(/\\/g, "/").toLowerCase()}:${line}`;
+	}
+
 	setBreakpoint(filePath: string, line: number) {
 		if (!this.state.active) return;
 		const fp = filePath.replace(/\\/g, "/");
-		this.sendMi(`-break-insert "${fp}:${line}"`);
+		const tok = this.sendMi(`-break-insert "${fp}:${line}"`);
+		if (tok > 0) {
+			this.bpTokenToKey.set(tok, this.normalizeBpKey(filePath, line));
+		}
+	}
+
+	removeBreakpoint(filePath: string, line: number) {
+		if (!this.state.active) return;
+		const key = this.normalizeBpKey(filePath, line);
+		const num = this.bpNumbers.get(key);
+		if (num) {
+			this.sendMi(`-break-delete ${num}`);
+			this.bpNumbers.delete(key);
+		}
+	}
+
+	clearBreakpoints() {
+		if (!this.state.active) return;
+		this.sendMi("-break-delete");
+		this.bpNumbers.clear();
+		this.bpTokenToKey.clear();
+	}
+
+	sendConsoleCommand(cmd: string) {
+		const trimmed = cmd.trim();
+		if (!trimmed || !this.state.active) return;
+		this.appendConsole(`(gdb) ${trimmed}`);
+		if (trimmed.startsWith("-")) {
+			this.sendMi(trimmed);
+		} else {
+			const escaped = trimmed.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+			this.sendMi(`-interpreter-exec console "${escaped}"`);
+		}
+		this.emit();
+	}
+
+	private async miQuery(
+		cmd: string,
+	): Promise<{ status: "done" | "error"; body: string }> {
+		if (!this.proc || !this.state.active) {
+			return { status: "error", body: 'msg="Debugger not active"' };
+		}
+		return new Promise((resolvePromise) => {
+			const tok = this.sendMi(cmd);
+			this.miQueryResolvers.set(tok, resolvePromise);
+			setTimeout(() => {
+				if (this.miQueryResolvers.has(tok)) {
+					this.miQueryResolvers.delete(tok);
+					resolvePromise({ status: "error", body: 'msg="timeout"' });
+				}
+			}, 3000);
+		});
+	}
+
+	async setBreakpointCondition(
+		filePath: string,
+		line: number,
+		condition: string,
+	): Promise<{ ok: boolean; error?: string }> {
+		if (!this.state.active) return { ok: false, error: "Debugger not running" };
+		const key = this.normalizeBpKey(filePath, line);
+		const num = this.bpNumbers.get(key);
+		if (!num) {
+			return { ok: false, error: `No tracked GDB breakpoint at ${filePath}:${line}` };
+		}
+		const clean = condition.trim();
+		const res = await this.miQuery(
+			clean ? `-break-condition ${num} ${clean}` : `-break-condition ${num}`,
+		);
+		if (res.status === "error") {
+			return { ok: false, error: extractField(res.body, "msg") ?? res.body };
+		}
+		this.appendConsole(
+			clean
+				? `[GDB/MI] Breakpoint #${num} condition: ${clean}`
+				: `[GDB/MI] Cleared condition on #${num}`,
+		);
+		this.emit();
+		return { ok: true };
+	}
+
+	async getThreads(): Promise<GdbThreadInfo[]> {
+		const res = await this.miQuery("-thread-info");
+		if (res.status !== "done") return [];
+		const currentId = extractField(res.body, "current-thread-id") ?? "";
+		const threads: GdbThreadInfo[] = [];
+		const threadRe = /\{id="(\d+)"[^}]*?\}/g;
+		let m: RegExpExecArray | null;
+		while ((m = threadRe.exec(res.body)) !== null) {
+			const block = m[0];
+			const id = extractField(block, "id") ?? m[1];
+			threads.push({
+				id,
+				targetId: extractField(block, "target-id") ?? `Thread ${id}`,
+				name: extractField(block, "name"),
+				frameFunc: extractField(block, "func"),
+				state: extractField(block, "state") ?? "unknown",
+				current: id === currentId,
+			});
+		}
+		return threads;
+	}
+
+	async selectThread(threadId: string): Promise<DebugSessionState> {
+		await this.miQuery(`-thread-select ${threadId}`);
+		this.sendMi("-stack-list-frames");
+		this.sendMi("-stack-list-variables --all-values");
+		return this.getState();
+	}
+
+	async readMemoryBytes(
+		addressExpr: string,
+		count = 128,
+	): Promise<{ ok: boolean; begin: string; hexLines: string[]; error?: string }> {
+		const safeCount = Math.max(16, Math.min(512, count));
+		const addr = addressExpr.trim().replace(/"/g, '\\"');
+		if (!addr) return { ok: false, begin: "", hexLines: [], error: "Address required" };
+		const res = await this.miQuery(`-data-read-memory-bytes "${addr}" ${safeCount}`);
+		if (res.status !== "done") {
+			return {
+				ok: false,
+				begin: "",
+				hexLines: [],
+				error: extractField(res.body, "msg") ?? res.body,
+			};
+		}
+		const begin = extractField(res.body, "begin") ?? addr;
+		const contents = extractField(res.body, "contents") ?? "";
+		const baseNum = BigInt(begin.startsWith("0x") ? begin : "0x0");
+		const hexLines: string[] = [];
+		for (let i = 0; i < contents.length; i += 32) {
+			const slice = contents.slice(i, i + 32);
+			const bytes: number[] = [];
+			for (let j = 0; j < slice.length; j += 2) {
+				bytes.push(Number.parseInt(slice.slice(j, j + 2), 16) || 0);
+			}
+			const offAddr = `0x${(baseNum + BigInt(i / 2)).toString(16).padStart(8, "0")}`;
+			const hexCols = bytes
+				.map((b) => b.toString(16).padStart(2, "0"))
+				.join(" ")
+				.padEnd(47, " ");
+			const ascii = bytes
+				.map((b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : "."))
+				.join("");
+			hexLines.push(`${offAddr}  ${hexCols}  |${ascii}|`);
+		}
+		return { ok: true, begin, hexLines };
+	}
+
+	async getRegisters(): Promise<GdbRegisterEntry[]> {
+		if (!this.state.active) return [];
+		if (this.registerNamesCache.length === 0) {
+			const namesRes = await this.miQuery("-data-list-register-names");
+			if (namesRes.status === "done") {
+				const list: string[] = [];
+				const qRe = /"([^"]*)"/g;
+				let m: RegExpExecArray | null;
+				while ((m = qRe.exec(namesRes.body)) !== null) {
+					list.push(m[1]);
+				}
+				this.registerNamesCache = list;
+			}
+		}
+		const valsRes = await this.miQuery("-data-list-register-values x");
+		if (valsRes.status !== "done") return [];
+		const out: GdbRegisterEntry[] = [];
+		const entryRe = /\{number="(\d+)",value="((?:[^"\\]|\\.)*)"\}/g;
+		let m: RegExpExecArray | null;
+		while ((m = entryRe.exec(valsRes.body)) !== null) {
+			const num = Number.parseInt(m[1], 10);
+			const name = this.registerNamesCache[num];
+			if (!name) continue;
+			out.push({ number: num, name, value: unescapeMi(m[2]) });
+			if (out.length >= 32) break;
+		}
+		return out;
+	}
+
+	async disassembleAroundPc(): Promise<GdbDisasmLine[]> {
+		const res = await this.miQuery('-data-disassemble -s "$pc - 24" -e "$pc + 48" -- 0');
+		if (res.status !== "done") return [];
+		const lines: GdbDisasmLine[] = [];
+		const itemRe = /\{([^}]*)\}/g;
+		let m: RegExpExecArray | null;
+		while ((m = itemRe.exec(res.body)) !== null) {
+			const blk = m[1];
+			const address = extractField(blk, "address");
+			const inst = extractField(blk, "inst");
+			if (!address || !inst) continue;
+			const offsetStr = extractField(blk, "offset");
+			lines.push({
+				address,
+				funcName: extractField(blk, "func-name"),
+				offset: offsetStr ? Number.parseInt(offsetStr, 10) : undefined,
+				inst,
+			});
+		}
+		return lines;
 	}
 
 	async evaluate(expr: string): Promise<string> {

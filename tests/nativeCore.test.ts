@@ -41,10 +41,23 @@ import {
 } from "../src/mainview/lib/markdownParser";
 import { readFileSync } from "node:fs";
 import {
+	buildInlineCompletionPrompt,
+	cleanInlineCompletionText,
+} from "../src/bun/aiInlineCompletion";
+import { inspectBinaryFile } from "../src/bun/studioBinaryInspector";
+import { inspectCmakeAndDependencies } from "../src/bun/studioCmakeDeps";
+import { computeFileMetrics, scanWorkspaceTodoRadar } from "../src/bun/studioCodeLens";
+import { executeDbQuery, inspectDbSchema } from "../src/bun/studioDbBrowser";
+import { getGitGhStudioSnapshot } from "../src/bun/studioGitGh";
+import { parseTimeTraceJson } from "../src/bun/studioProfiler";
+import { discoverWorkspaceTasks } from "../src/bun/studioTaskRunner";
+import { discoverWorkspaceTests } from "../src/bun/studioTestExplorer";
+import {
 	createCompanionHeaderOrSource,
 	findCompanionHeaderOrSource,
 	findCppSymbolLocations,
 	parseCompilerDiagnostics,
+	resolveTargetExecutable,
 } from "../src/bun/cppIde";
 import { getCppCompletions, getCppHoverMarkdown } from "../src/bun/cppLanguageIntel";
 import { ExtensionManager } from "../src/bun/extensionManager";
@@ -729,11 +742,211 @@ describe("Longwang v0.3.0 Backdrop Streaming & Workspace Chat History", () => {
 		}
 	});
 
-	test("extracts v0.3.0 notes from CHANGELOG.md cleanly", () => {
+	test("extracts v0.3.0 and v0.4.0 notes from CHANGELOG.md cleanly", () => {
 		const changelog = readFileSync(resolve(process.cwd(), "CHANGELOG.md"), "utf8");
-		const notes = extractChangelogForVersion(changelog, "0.3.0");
-		expect(notes).toContain("Backdrop Range Streaming");
-		expect(notes).toContain("Workspace-Isolated Cline-Style Chat History");
-		expect(notes).not.toContain("Longwang Oracle · BYOK Agentic AI Chat");
+		const notesV3 = extractChangelogForVersion(changelog, "0.3.0");
+		expect(notesV3).toContain("Backdrop Range Streaming");
+		expect(notesV3).not.toContain("Unified C++ Run Configurations");
+		const notesV4 = extractChangelogForVersion(changelog, "0.4.0");
+		expect(notesV4).toContain("Unified C++ Run Configurations");
+		expect(notesV4).toContain("10 Full Functional UI-Based Studio Extensions");
+		expect(notesV4).not.toContain("Backdrop Range Streaming");
 	});
+});
+
+describe("C++ Run Configurations & BYOK Inline Completion Helpers", () => {
+	test("persists C++ run configurations per workspace in SQLite and resolves target executables", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-runcfg-"));
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dir);
+			const saved = store.saveCppRunConfig({
+				id: "cfg-1",
+				workspaceRoot: "D:\\Projects\\Demo",
+				name: "Run Server Debug",
+				mode: "cmake-target",
+				targetName: "server_bin",
+				args: "--port 9090",
+				cwd: "D:\\Projects\\Demo\\bin",
+				buildConfig: "Debug",
+				cppStandard: "c++23",
+				updatedAt: 123456,
+			});
+			expect(saved.length).toBe(1);
+			expect(saved[0].targetName).toBe("server_bin");
+			expect(store.listCppRunConfigs("D:\\Projects\\Other")).toEqual([]);
+
+			const exe = resolveTargetExecutable(
+				["D:\\build\\client.exe", "D:\\build\\server_bin.exe"],
+				"server_bin",
+			);
+			expect(exe).toBe("D:\\build\\server_bin.exe");
+			expect(resolveTargetExecutable(["D:\\build\\app.exe"], "missing")).toBe(
+				"D:\\build\\app.exe",
+			);
+
+			const afterDel = store.deleteCppRunConfig("D:\\Projects\\Demo", "cfg-1");
+			expect(afterDel).toEqual([]);
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+
+	test("builds bounded FIM inline prompt and strips markdown fences / prefix echoes", () => {
+		const built = buildInlineCompletionPrompt({
+			filePath: "src/main.cpp",
+			languageId: "cpp",
+			prefix: "int add(int a, int b) {\n    retu",
+			suffix: "\n}\n",
+		});
+		expect(built.prompt).toContain("File: main.cpp (cpp)");
+		expect(built.prompt).toContain("<PREFIX>");
+		expect(built.prompt).toContain("</SUFFIX>");
+
+		const cleaned = cleanInlineCompletionText(
+			"```cpp\n    return a + b;\n```",
+			"    return ",
+			"",
+		);
+		expect(cleaned).toBe("a + b;");
+	});
+});
+
+describe("v0.4.0 Functional UI Studio Extensions & Engines", () => {
+	test("registers all 10 new studio extensions with Conflict Resolution & Toolchain detection", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-v04-ext-"));
+		const dbDir = join(dir, "db");
+		const extDir = join(dir, "exts");
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dbDir);
+			const mgr = new ExtensionManager(store, extDir);
+			const res = mgr.scanAll(resolve(process.cwd()));
+			const slotIds = new Set(res.resolution.resolvedUiSlots.map((s) => s.id));
+			for (const expectedSlot of [
+				"sidebar-git-gh",
+				"sidebar-debug-studio",
+				"sidebar-test-explorer",
+				"sidebar-cmake-presets",
+				"sidebar-perf-profiler",
+				"sidebar-api-client",
+				"sidebar-db-browser",
+				"sidebar-binary-inspector",
+				"sidebar-code-lens",
+				"sidebar-task-runner",
+			]) {
+				expect(slotIds.has(expectedSlot)).toBe(true);
+			}
+			// Shared capability keys create inspectable conflicts resolved cleanly
+			expect(
+				res.resolution.conflicts.some((c) => c.resourceName === "debugger:cpp"),
+			).toBe(true);
+			expect(
+				res.resolution.conflicts.some((c) => c.resourceName === "build:cpp"),
+			).toBe(true);
+			expect(
+				res.resolution.conflicts.some((c) => c.resourceName === "storage:sqlite"),
+			).toBe(true);
+
+			const tc = resolveToolchains();
+			expect("ghPath" in tc && "vcpkgPath" in tc && "conanPath" in tc).toBe(true);
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	}, 20_000);
+
+	test("inspects real PE32+ binary (longwang_core.dll), SQLite/CSV queries, CMake, Tasks, Tests, Git/gh, and -ftime-trace", () => {
+		const repoRoot = resolve(process.cwd());
+		const dllPath = join(repoRoot, "native", "build", "longwang_core.dll");
+		const binInfo = inspectBinaryFile(dllPath, 0, false);
+		expect(binInfo.ok).toBe(true);
+		expect(binInfo.format).toBe("PE32+");
+		expect(binInfo.machine).toContain("x86_64");
+		expect(binInfo.sections.length).toBeGreaterThanOrEqual(2);
+		expect(binInfo.exports).toContain("lw_version");
+		expect(binInfo.hexPage.length).toBeGreaterThan(50);
+
+		const testsFound = discoverWorkspaceTests(repoRoot);
+		expect(testsFound.frameworksDetected).toContain("bun");
+		expect(testsFound.tests.length).toBeGreaterThanOrEqual(1);
+
+		const cmakeSnap = inspectCmakeAndDependencies(repoRoot);
+		expect(cmakeSnap.hasCMakeLists).toBe(true);
+		expect(cmakeSnap.presetFlagsAudit.length).toBeGreaterThanOrEqual(3);
+
+		const gitGh = getGitGhStudioSnapshot(repoRoot);
+		expect(gitGh.gitAvailable).toBe(true);
+		expect(gitGh.commits.length).toBeGreaterThanOrEqual(1);
+
+		const trace = parseTimeTraceJson(
+			JSON.stringify([
+				{ ph: "X", name: "Total ExecuteCompiler", cat: "compiler", dur: 10000 },
+				{ ph: "X", name: "InstantiateFunction", cat: "template", dur: 4500, args: { detail: "std::vector<int>" } },
+			]),
+		);
+		expect(trace.totalMs).toBe(10);
+		expect(trace.hotspots[0].name).toContain("ExecuteCompiler");
+
+		const metrics = computeFileMetrics("#include <iostream>\n// hi\nint main() { return 0; }\n");
+		expect(metrics.includeCount).toBeGreaterThanOrEqual(1);
+		expect(metrics.codeLines).toBe(2);
+		expect(metrics.commentLines).toBe(1);
+
+		const dir = mkdtempSync(join(tmpdir(), "longwang-v04-studio-"));
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dir);
+			const savedReq = store.saveApiRequest({
+				id: "req-1",
+				workspaceRoot: repoRoot,
+				name: "Ping",
+				method: "GET",
+				url: "https://example.com",
+				headersJson: "{}",
+				body: "",
+				updatedAt: 100,
+			});
+			expect(savedReq.length).toBe(1);
+
+			store.saveCustomTask(repoRoot, {
+				id: "custom-1",
+				name: "Echo Dragon",
+				command: "echo dragon",
+				cwd: repoRoot,
+				source: "custom",
+			});
+			const tasks = discoverWorkspaceTasks(repoRoot, store);
+			expect(tasks.some((t) => t.name === "Echo Dragon")).toBe(true);
+			expect(tasks.some((t) => t.source === "package.json")).toBe(true);
+
+			// CSV SQL query + SQLite schema inspection
+			const csvFile = join(dir, "sample.csv");
+			writeFileSync(csvFile, "name,score\ndragon,99\njade,88\n", "utf8");
+			const csvSchema = inspectDbSchema(csvFile);
+			expect(csvSchema[0].columns.map((c) => c.name)).toEqual(["name", "score"]);
+			const csvRes = executeDbQuery(csvFile, "SELECT name FROM csv_data WHERE score = '99'");
+			expect(csvRes.ok).toBe(true);
+			expect(csvRes.rows[0].name).toBe("dragon");
+
+			const sqliteSchema = inspectDbSchema(store.dbPath);
+			expect(sqliteSchema.some((t) => t.name === "api_saved_requests")).toBe(true);
+
+			// TODO radar scan on temp folder
+			writeFileSync(join(dir, "sample.cpp"), "// TODO: optimize hot loop\nint f() { return 1; }\n", "utf8");
+			const todos = scanWorkspaceTodoRadar(dir);
+			expect(todos.length).toBe(1);
+			expect(todos[0].tag).toBe("TODO");
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	}, 25_000);
 });

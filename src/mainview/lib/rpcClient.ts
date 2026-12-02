@@ -2,6 +2,7 @@ import { Electroview } from "electrobun/view";
 import type { AiStreamEvent } from "../../shared/aiTypes";
 import type { DebugSessionState } from "../../shared/ideTypes";
 import type { LongwangRPCSchema, LspDiagnostic } from "../../shared/rpcSchema";
+import type { GhRunWatchEvent } from "../../shared/studioTypes";
 import type { UpdateCheckResult } from "../../shared/updaterTypes";
 
 type PtyOutputListener = (payload: { ptyId: number; data: string }) => void;
@@ -14,6 +15,7 @@ type UpdateListener = (payload: UpdateCheckResult) => void;
 type DebugListener = (payload: DebugSessionState) => void;
 type AiStreamListener = (payload: AiStreamEvent) => void;
 type ExternalFileListener = (payload: { filePath: string; content: string }) => void;
+type GhRunWatchListener = (payload: GhRunWatchEvent) => void;
 
 const ptyOutputListeners = new Set<PtyOutputListener>();
 const ptyExitListeners = new Set<PtyExitListener>();
@@ -22,6 +24,7 @@ const updateListeners = new Set<UpdateListener>();
 const debugListeners = new Set<DebugListener>();
 const aiStreamListeners = new Set<AiStreamListener>();
 const externalFileListeners = new Set<ExternalFileListener>();
+const ghRunWatchListeners = new Set<GhRunWatchListener>();
 
 const rpc = Electroview.defineRPC<LongwangRPCSchema>({
 	maxRequestTime: 180000,
@@ -47,6 +50,9 @@ const rpc = Electroview.defineRPC<LongwangRPCSchema>({
 			},
 			externalFileUpdated: (payload) => {
 				for (const fn of externalFileListeners) fn(payload);
+			},
+			ghRunWatch: (payload) => {
+				for (const fn of ghRunWatchListeners) fn(payload);
 			},
 		},
 	},
@@ -88,4 +94,9 @@ export function onAiStream(fn: AiStreamListener): () => void {
 export function onExternalFileUpdated(fn: ExternalFileListener): () => void {
 	externalFileListeners.add(fn);
 	return () => externalFileListeners.delete(fn);
+}
+
+export function onGhRunWatch(fn: GhRunWatchListener): () => void {
+	ghRunWatchListeners.add(fn);
+	return () => ghRunWatchListeners.delete(fn);
 }

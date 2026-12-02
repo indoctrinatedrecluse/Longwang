@@ -597,3 +597,44 @@ dialog[open] {
   line-height: 1.45;
   color: var(--lw-text);
 }
+
+/* Optional BYOK Inline Ghost Text */
+.lw-inline-ghost {
+  color: var(--lw-muted);
+  opacity: 0.62;
+  font-style: italic;
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
+}
+
+/* Workbench Pane Resizer Handles */
+.lw-resizer-v {
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 120ms ease;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 20;
+}
+
+.lw-resizer-v:hover,
+.lw-resizer-v.is-dragging {
+  background: color-mix(in srgb, var(--lw-jade) 48%, transparent);
+}
+
+.lw-resizer-h {
+  height: 5px;
+  cursor: row-resize;
+  background: transparent;
+  transition: background-color 120ms ease;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 20;
+}
+
+.lw-resizer-h:hover,
+.lw-resizer-h.is-dragging {
+  background: color-mix(in srgb, var(--lw-jade) 48%, transparent);
+}

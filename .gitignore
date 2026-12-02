@@ -5,6 +5,7 @@ node_modules/
 build/
 dist/
 artifacts/
+release-assets/
 native/build/
 *.longwang.exe
 *.tsbuildinfo

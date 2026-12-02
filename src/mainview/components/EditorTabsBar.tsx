@@ -151,8 +151,9 @@ export default function EditorTabsBar(props: EditorTabsBarProps) {
 
 	return (
 		<div class="shrink-0 flex flex-col bg-[var(--lw-bg-panel)] lw-glass border-b border-[var(--lw-border)]">
-			{/* Main Tab Strip */}
-			<div class="h-9 flex items-center justify-between min-w-0">
+			{/* Main Tab Strip (wraps controls cleanly downward when space is tight) */}
+			<div class="min-h-9 flex flex-wrap items-center justify-between min-w-0">
+				<div class="flex-1 min-w-[200px] h-9 flex items-center overflow-hidden">
 				{/* Navigation Back / Forward */}
 				<div class="flex items-center px-1 border-r border-[var(--lw-border)] shrink-0 gap-0.5">
 					<button
@@ -372,6 +373,7 @@ export default function EditorTabsBar(props: EditorTabsBarProps) {
 						</Show>
 					</div>
 				</Show>
+				</div>
 
 				{/* Right Ribbon Controls (Minimap, Diff, Polyglot, C++ Buttons) */}
 				<Show when={props.rightControls}>{props.rightControls}</Show>
@@ -379,7 +381,7 @@ export default function EditorTabsBar(props: EditorTabsBarProps) {
 
 			{/* Interactive File Breadcrumb & Active Symbol Navigation Bar */}
 			<Show when={props.activePath}>
-				<div class="h-6 px-3 border-t border-[var(--lw-border)]/50 bg-[var(--lw-bg-void)]/65 flex items-center justify-between gap-3 text-[11px] text-[var(--lw-muted)] shrink-0">
+				<div class="min-h-6 py-0.5 px-3 border-t border-[var(--lw-border)]/50 bg-[var(--lw-bg-void)]/65 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-[var(--lw-muted)] shrink-0">
 					<div class="flex items-center gap-1 min-w-0 overflow-hidden font-mono-code">
 						<For each={breadcrumbs()}>
 							{(segment, idx) => {

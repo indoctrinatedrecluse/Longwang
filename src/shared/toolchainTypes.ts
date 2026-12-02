@@ -44,7 +44,14 @@ export interface ToolchainResolutionReport {
 	lldbPath: string | null;
 	cppfiltPath: string | null;
 	objdumpPath: string | null;
+	dumpbinPath: string | null;
 	gitPath: string | null;
+	ghPath: string | null;
+	vcpkgPath: string | null;
+	conanPath: string | null;
+	duckdbPath: string | null;
+	sqlite3Path: string | null;
+	clangPath: string | null;
 	languageToolchains: ResolvedLanguageToolchain[];
 	searchedPaths: string[];
 }

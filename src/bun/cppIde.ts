@@ -297,10 +297,30 @@ export async function runCppCTests(
 	};
 }
 
+export function resolveTargetExecutable(
+	executables: string[],
+	targetName?: string,
+): string | null {
+	if (executables.length === 0) return null;
+	if (targetName?.trim()) {
+		const needle = targetName.trim().toLowerCase();
+		const exact = executables.find(
+			(exe) => basename(exe, extname(exe)).toLowerCase() === needle,
+		);
+		if (exact) return exact;
+		const fuzzy = executables.find((exe) =>
+			basename(exe, extname(exe)).toLowerCase().includes(needle),
+		);
+		if (fuzzy) return fuzzy;
+	}
+	return executables[0] ?? null;
+}
+
 export async function compileAndRunSingleCpp(
 	filePath: string,
 	preferredCompilerId?: string,
 	cppStandard: "c++23" | "c++20" | "c++17" = "c++23",
+	args = "",
 ): Promise<CppBuildResult> {
 	const t0 = performance.now();
 	const { compiler } = pickCompiler(preferredCompilerId);
@@ -319,6 +339,7 @@ export async function compileAndRunSingleCpp(
 	const base = basename(filePath, extname(filePath));
 	const outExe = join(dir, `${base}.longwang.exe`);
 	const isC = extname(filePath).toLowerCase() === ".c";
+	const argSuffix = args.trim() ? ` ${args.trim()}` : "";
 
 	let cmd: string;
 	let vcvars: string | null | undefined = null;
@@ -331,12 +352,12 @@ export async function compileAndRunSingleCpp(
 					? "/std:c++20"
 					: "/std:c++17";
 		const stdFlag = isC ? "/std:c17" : `${msvcStd} /EHsc`;
-		cmd = `cl.exe /nologo ${stdFlag} /W4 /utf-8 "${filePath}" /Fe:"${outExe}" && "${outExe}"`;
+		cmd = `cl.exe /nologo ${stdFlag} /W4 /utf-8 "${filePath}" /Fe:"${outExe}" && "${outExe}"${argSuffix}`;
 		vcvars = compiler.vcvarsPath;
 	} else {
 		const driver = isC && compiler.cPath ? compiler.cPath : compiler.cxxPath;
 		const stdFlag = isC ? "-std=c11" : resolveGnuStdFlag(driver, cppStandard);
-		cmd = `"${driver}" ${stdFlag} -Wall -Wextra "${filePath}" -o "${outExe}" && "${outExe}"`;
+		cmd = `"${driver}" ${stdFlag} -Wall -Wextra "${filePath}" -o "${outExe}" && "${outExe}"${argSuffix}`;
 	}
 
 	const { exitCode, output } = await runCommandInEnv(cmd, dir, vcvars);

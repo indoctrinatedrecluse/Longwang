@@ -216,10 +216,10 @@ export default function TitleBar(props: TitleBarProps) {
 				}
 				props.onWinToggleMaximize();
 			}}
-			class="h-10 pl-3 lw-imperial-bar bg-[var(--lw-bg-panel)] lw-glass flex items-center justify-between gap-2 shrink-0 select-none electrobun-webkit-app-region-drag"
+			class="min-h-10 py-1 pl-3 pr-1 lw-imperial-bar bg-[var(--lw-bg-panel)] lw-glass flex flex-wrap items-center justify-between gap-2 shrink-0 select-none electrobun-webkit-app-region-drag"
 		>
 			{/* Left: Dragon Seal + Continuous Application Menubar */}
-			<div class="flex items-center gap-2 min-w-0">
+			<div class="flex flex-wrap items-center gap-2 min-w-0">
 				<div class="flex items-center gap-2 shrink-0">
 					<img
 						src="./longwang-crest.png"
@@ -344,7 +344,7 @@ export default function TitleBar(props: TitleBarProps) {
 			<button
 				type="button"
 				onClick={props.onOpenPalette}
-				class="lw-btn-theme flex items-center gap-2 px-3 py-1 rounded-[var(--lw-radius)] text-xs w-64 max-w-[28vw] justify-between electrobun-webkit-app-region-no-drag"
+				class="lw-btn-theme flex items-center gap-2 px-3 py-1 rounded-[var(--lw-radius)] text-xs w-56 sm:w-64 max-w-full min-w-[140px] justify-between electrobun-webkit-app-region-no-drag"
 				title="Unified Command Palette (Ctrl+K / Ctrl+P)"
 			>
 				<span class="flex items-center gap-1.5 truncate">
@@ -359,7 +359,7 @@ export default function TitleBar(props: TitleBarProps) {
 			</button>
 
 			{/* Right: Workbench Mode + Still/Video Switcher + Quick Actions + Custom Window Controls */}
-			<div class="flex items-center gap-1.5 h-full shrink-0 electrobun-webkit-app-region-no-drag">
+			<div class="flex flex-wrap items-center gap-1.5 min-w-0 electrobun-webkit-app-region-no-drag">
 				<div class="flex items-center rounded-[var(--lw-radius)] border border-[var(--lw-border)] overflow-hidden bg-[var(--lw-btn-bg)]">
 					<button
 						type="button"

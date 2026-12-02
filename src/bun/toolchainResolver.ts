@@ -27,6 +27,10 @@ const COMMON_TOOL_DIRS = [
 	"C:\\Program Files\\Git\\cmd",
 	"C:\\Program Files\\Git\\bin",
 	"C:\\Program Files\\Git\\usr\\bin",
+	"C:\\Program Files\\GitHub CLI",
+	"C:\\Program Files (x86)\\GitHub CLI",
+	"C:\\vcpkg",
+	join(USER_HOME, "vcpkg"),
 	"C:\\Program Files\\PowerShell\\7",
 	"C:\\Program Files\\Go\\bin",
 	"C:\\Program Files\\dotnet",
@@ -34,6 +38,7 @@ const COMMON_TOOL_DIRS = [
 	"C:\\Program Files\\Common Files\\Oracle\\Java\\javapath",
 	"C:\\Program Files\\Elixir\\bin",
 	"C:\\ProgramData\\chocolatey\\bin",
+	join(LOCAL_APP, "Microsoft\\WinGet\\Links"),
 	join(USER_HOME, ".cargo\\bin"),
 	join(USER_HOME, "go\\bin"),
 	join(LOCAL_APP, "Python\\bin"),
@@ -343,7 +348,15 @@ export function resolveToolchains(
 		["objdump.exe", "llvm-objdump.exe", "objdump"],
 		vsExtraDirs,
 	);
+	const dumpbin = resolveExecutable(["dumpbin.exe", "dumpbin"], vsExtraDirs);
+	const clang = resolveExecutable(["clang++.exe", "clang.exe", "clang++"], vsExtraDirs);
 	const git = resolveExecutable(["git.exe", "git"]);
+	const gh = resolveExecutable(["gh.exe", "gh"]);
+	const vcpkgExtra = process.env.VCPKG_ROOT ? [process.env.VCPKG_ROOT] : [];
+	const vcpkg = resolveExecutable(["vcpkg.exe", "vcpkg"], vcpkgExtra);
+	const conan = resolveExecutable(["conan.exe", "conan"]);
+	const duckdb = resolveExecutable(["duckdb.exe", "duckdb"]);
+	const sqlite3 = resolveExecutable(["sqlite3.exe", "sqlite3"]);
 
 	// Mainstream Polyglot Language Toolchains
 	const languageToolchains: ResolvedLanguageToolchain[] = [];
@@ -418,7 +431,14 @@ export function resolveToolchains(
 		lldbPath: lldb?.path ?? null,
 		cppfiltPath: cppfilt?.path ?? null,
 		objdumpPath: objdump?.path ?? null,
+		dumpbinPath: dumpbin?.path ?? null,
 		gitPath: git?.path ?? null,
+		ghPath: gh?.path ?? null,
+		vcpkgPath: vcpkg?.path ?? null,
+		conanPath: conan?.path ?? null,
+		duckdbPath: duckdb?.path ?? null,
+		sqlite3Path: sqlite3?.path ?? null,
+		clangPath: clang?.path ?? null,
 		languageToolchains,
 		searchedPaths: [...vsExtraDirs, ...COMMON_TOOL_DIRS],
 	};

@@ -1,4 +1,5 @@
 import {
+	AlertTriangle,
 	ArrowLeftRight,
 	Braces,
 	Bug,
@@ -11,11 +12,20 @@ import {
 	Hammer,
 	Lock,
 	Play,
+	Plus,
+	Save,
 	Search,
+	Settings2,
+	Trash2,
 	Wand2,
 } from "lucide-solid";
 import { For, Show, createSignal } from "solid-js";
-import type { CppAssemblyResult, DebugSessionState } from "../../shared/ideTypes";
+import type {
+	CppAssemblyResult,
+	CppRunConfig,
+	CppRunConfigMode,
+	DebugSessionState,
+} from "../../shared/ideTypes";
 import type {
 	CppBuildResult,
 	CppOutlineResult,
@@ -41,12 +51,22 @@ export interface CppKilnPanelProps {
 	onSelectCppStandard: (std: "c++23" | "c++20" | "c++17") => void;
 	debugState: DebugSessionState;
 	breakpoints: Array<{ filePath: string; line: number }>;
+	runConfigs: CppRunConfig[];
+	activeRunConfigId: string;
+	onSelectRunConfig: (id: string) => void;
+	onSaveRunConfig: (config: CppRunConfig) => Promise<void>;
+	onDeleteRunConfig: (id: string) => Promise<void>;
+	onUnifiedRun: () => Promise<void>;
 	onStartDebug: () => Promise<void>;
+	onStartDebugConfig: () => Promise<void>;
 	onDebugAction: (
 		action: "continue" | "stepOver" | "stepInto" | "stepOut" | "stop",
 	) => Promise<void>;
 	onDebugEval: (expr: string) => Promise<string>;
+	onDebugConsoleCmd: (cmd: string) => Promise<void>;
 	onRemoveBreakpoint: (filePath: string, line: number) => void;
+	onClearBreakpoints: () => void;
+	workspaceRoot: string;
 	onExploreCpp: (
 		mode: "assembly" | "preprocessed",
 		optLevel: "-O0" | "-O1" | "-O2" | "-O3",
@@ -81,6 +101,65 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 	const [scaffoldName, setScaffoldName] = createSignal("dragon_app");
 	const [symbolQuery, setSymbolQuery] = createSignal("");
 	const [symbolResults, setSymbolResults] = createSignal<CppSymbolLocation[]>([]);
+	const [editingConfig, setEditingConfig] = createSignal(false);
+	const [draftId, setDraftId] = createSignal("");
+	const [draftName, setDraftName] = createSignal("Debug Target");
+	const [draftMode, setDraftMode] = createSignal<CppRunConfigMode>("cmake-target");
+	const [draftTarget, setDraftTarget] = createSignal("");
+	const [draftExe, setDraftExe] = createSignal("");
+	const [draftArgs, setDraftArgs] = createSignal("");
+	const [draftCwd, setDraftCwd] = createSignal("");
+	const [draftBuildConfig, setDraftBuildConfig] = createSignal<
+		"Debug" | "Release" | "RelWithDebInfo"
+	>("Debug");
+
+	const activeRunConfig = () =>
+		props.runConfigs.find((c) => c.id === props.activeRunConfigId) ?? null;
+
+	function openConfigEditor(existing?: CppRunConfig | null) {
+		if (existing) {
+			setDraftId(existing.id);
+			setDraftName(existing.name);
+			setDraftMode(existing.mode);
+			setDraftTarget(existing.targetName ?? "");
+			setDraftExe(existing.executablePath ?? "");
+			setDraftArgs(existing.args ?? "");
+			setDraftCwd(existing.cwd ?? "");
+			setDraftBuildConfig(existing.buildConfig);
+		} else {
+			setDraftId("");
+			const defTarget = props.cppInfo?.targets[0] ?? "";
+			setDraftMode(props.cppInfo?.hasCMake ? "cmake-target" : "active-file");
+			setDraftName(defTarget ? `Run ${defTarget}` : "Active C++ File");
+			setDraftTarget(defTarget);
+			setDraftExe(props.cppInfo?.executables[0] ?? "");
+			setDraftArgs("");
+			setDraftCwd("");
+			setDraftBuildConfig("Debug");
+		}
+		setEditingConfig(true);
+	}
+
+	async function handleSaveConfigForm(e: Event) {
+		e.preventDefault();
+		if (!props.workspaceRoot) return;
+		const id = draftId() || crypto.randomUUID();
+		await props.onSaveRunConfig({
+			id,
+			workspaceRoot: props.workspaceRoot,
+			name: draftName().trim() || "Custom C++ Run",
+			mode: draftMode(),
+			targetName: draftTarget().trim() || undefined,
+			executablePath: draftExe().trim() || undefined,
+			args: draftArgs(),
+			cwd: draftCwd().trim() || undefined,
+			buildConfig: draftBuildConfig(),
+			cppStandard: props.cppStandard,
+			updatedAt: Date.now(),
+		});
+		props.onSelectRunConfig(id);
+		setEditingConfig(false);
+	}
 
 	async function handleSymbolSearch(e: Event) {
 		e.preventDefault();
@@ -293,6 +372,17 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 				</Show>
 
 				<div class="flex flex-wrap gap-1.5">
+					<button
+						type="button"
+						disabled={props.cppBuilding || (!activeRunConfig() && !props.activeIsCpp)}
+						onClick={() => void props.onUnifiedRun()}
+						class="flex-1 min-w-[110px] flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-[var(--lw-jade)] text-[#041014] text-xs font-semibold hover:opacity-90 disabled:opacity-45"
+					>
+						<Play class="w-3.5 h-3.5 shrink-0" />
+						<span class="truncate">
+							{activeRunConfig() ? `Run: ${activeRunConfig()!.name}` : "Run Active File"}
+						</span>
+					</button>
 					<Show when={props.cppInfo?.hasCMake}>
 						<button
 							type="button"
@@ -303,7 +393,7 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 									selectedTarget() || undefined,
 								)
 							}
-							class="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-[var(--lw-amber)] text-[#120b02] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+							class="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-[var(--lw-amber)] text-[#120b02] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
 						>
 							<Hammer class="w-3.5 h-3.5" />
 							{props.cppBuilding ? "Forging..." : "Build"}
@@ -327,16 +417,154 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 							CTest
 						</button>
 					</Show>
-					<Show when={props.activeIsCpp}>
+					<Show when={props.activeIsCpp && activeRunConfig()}>
 						<button
 							type="button"
+							title="Compile & Run Active Single C++ File"
 							disabled={props.cppBuilding}
 							onClick={() => void props.onCppRunSingle()}
-							class="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded border border-[var(--lw-jade)]/50 bg-[color-mix(in_srgb,var(--lw-jade)_14%,transparent)] text-[var(--lw-jade)] text-xs font-medium hover:opacity-90 disabled:opacity-50"
+							class="flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--lw-jade)]/50 bg-[color-mix(in_srgb,var(--lw-jade)_14%,transparent)] text-[var(--lw-jade)] text-xs font-medium hover:opacity-90 disabled:opacity-50"
 						>
 							<Play class="w-3.5 h-3.5" />
-							Run File
+							File
 						</button>
+					</Show>
+				</div>
+
+				{/* Run Configuration Selector & Drawer */}
+				<div class="space-y-1.5 pt-0.5">
+					<div class="flex items-center gap-1 min-w-0">
+						<select
+							aria-label="C++ Run Configuration"
+							value={props.activeRunConfigId}
+							onChange={(e) => props.onSelectRunConfig(e.currentTarget.value)}
+							class="flex-1 min-w-0 px-2 py-1 text-[11px] rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[var(--lw-text)]"
+						>
+							<option value="">Auto: Active C++ File (F5)</option>
+							<For each={props.runConfigs}>
+								{(cfg) => (
+									<option value={cfg.id}>
+										{cfg.name} ({cfg.mode === "cmake-target" ? cfg.targetName || cfg.buildConfig : cfg.mode})
+									</option>
+								)}
+							</For>
+						</select>
+						<button
+							type="button"
+							title="New Run Configuration"
+							onClick={() => openConfigEditor(null)}
+							class="p-1 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-[var(--lw-jade)] shrink-0"
+						>
+							<Plus class="w-3.5 h-3.5" />
+						</button>
+						<Show when={activeRunConfig()}>
+							<button
+								type="button"
+								title="Edit Run Configuration"
+								onClick={() => openConfigEditor(activeRunConfig())}
+								class="p-1 rounded border border-[var(--lw-border)] hover:border-[var(--lw-amber)] text-[var(--lw-amber)] shrink-0"
+							>
+								<Settings2 class="w-3.5 h-3.5" />
+							</button>
+							<button
+								type="button"
+								title="Delete Run Configuration"
+								onClick={() => void props.onDeleteRunConfig(activeRunConfig()!.id)}
+								class="p-1 rounded border border-[var(--lw-border)] hover:border-rose-400 text-[var(--lw-muted)] hover:text-rose-400 shrink-0"
+							>
+								<Trash2 class="w-3.5 h-3.5" />
+							</button>
+						</Show>
+					</div>
+
+					<Show when={editingConfig()}>
+						<form
+							onSubmit={handleSaveConfigForm}
+							class="p-2 rounded border border-[var(--lw-border-accent)] bg-[var(--lw-bg-void)] space-y-1.5 text-[11px]"
+						>
+							<div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
+								<span>{draftId() ? "Edit Run Config" : "New Run Config"}</span>
+								<button
+									type="button"
+									onClick={() => setEditingConfig(false)}
+									class="text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+								>
+									Cancel
+								</button>
+							</div>
+							<input
+								type="text"
+								value={draftName()}
+								onInput={(e) => setDraftName(e.currentTarget.value)}
+								placeholder="Config name..."
+								class="w-full px-2 py-1 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)]"
+							/>
+							<div class="grid grid-cols-2 gap-1">
+								<select
+									value={draftMode()}
+									onChange={(e) =>
+										setDraftMode(e.currentTarget.value as CppRunConfigMode)
+									}
+									class="px-1.5 py-1 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)]"
+								>
+									<option value="cmake-target">CMake Target</option>
+									<option value="active-file">Active C++ File</option>
+									<option value="executable">Custom .exe</option>
+								</select>
+								<select
+									value={draftBuildConfig()}
+									onChange={(e) =>
+										setDraftBuildConfig(
+											e.currentTarget.value as "Debug" | "Release" | "RelWithDebInfo",
+										)
+									}
+									class="px-1.5 py-1 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)]"
+								>
+									<option value="Debug">Debug</option>
+									<option value="Release">Release</option>
+									<option value="RelWithDebInfo">RelWithDebInfo</option>
+								</select>
+							</div>
+							<Show when={draftMode() === "cmake-target"}>
+								<input
+									type="text"
+									value={draftTarget()}
+									onInput={(e) => setDraftTarget(e.currentTarget.value)}
+									placeholder={`CMake target (${props.cppInfo?.targets[0] ?? "all"})`}
+									class="w-full px-2 py-1 font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)]"
+								/>
+							</Show>
+							<Show when={draftMode() === "executable"}>
+								<input
+									type="text"
+									value={draftExe()}
+									onInput={(e) => setDraftExe(e.currentTarget.value)}
+									placeholder="Path to executable (.exe)..."
+									class="w-full px-2 py-1 font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)]"
+								/>
+							</Show>
+							<input
+								type="text"
+								value={draftArgs()}
+								onInput={(e) => setDraftArgs(e.currentTarget.value)}
+								placeholder="CLI args (e.g. --port 8080)..."
+								class="w-full px-2 py-1 font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)]"
+							/>
+							<input
+								type="text"
+								value={draftCwd()}
+								onInput={(e) => setDraftCwd(e.currentTarget.value)}
+								placeholder="Working dir (blank = workspace root)"
+								class="w-full px-2 py-1 font-mono-code rounded border border-[var(--lw-border)] bg-[var(--lw-bg-panel)]"
+							/>
+							<button
+								type="submit"
+								class="w-full py-1 rounded bg-[var(--lw-jade)] text-[#041014] font-semibold flex items-center justify-center gap-1"
+							>
+								<Save class="w-3 h-3" />
+								Save Configuration
+							</button>
+						</form>
 					</Show>
 				</div>
 
@@ -432,13 +660,17 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 						<DebuggerPanel
 							state={props.debugState}
 							activeFile={props.activeFile}
+							activeRunConfig={activeRunConfig()}
 							breakpoints={props.breakpoints}
 							gdbAvailable={props.cppInfo?.toolchain.gdbPath ?? null}
 							onStart={props.onStartDebug}
+							onStartConfig={props.onStartDebugConfig}
 							onAction={props.onDebugAction}
 							onEval={props.onDebugEval}
+							onConsoleCmd={props.onDebugConsoleCmd}
 							onJump={(fp, ln) => props.onOpenFile(fp, ln, 1)}
 							onRemoveBreakpoint={props.onRemoveBreakpoint}
+							onClearBreakpoints={props.onClearBreakpoints}
 						/>
 					</Show>
 				</Show>
@@ -602,7 +834,7 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 					)}
 				</Show>
 
-				{/* Build / CTest / Single-File Output */}
+				{/* Build / CTest / Single-File Diagnostics & Output */}
 				<Show when={props.cppBuildResult}>
 					{(res) => (
 						<div class="space-y-1.5">
@@ -618,6 +850,41 @@ export default function CppKilnPanel(props: CppKilnPanelProps) {
 								</span>
 								<span class="text-[var(--lw-muted)]">{res().elapsedMs}ms</span>
 							</div>
+							<Show when={res().diagnostics.length > 0}>
+								<div class="space-y-1 max-h-36 overflow-y-auto lw-scroll">
+									<div class="flex items-center gap-1 text-[10px] uppercase tracking-wider text-[var(--lw-amber)] font-semibold">
+										<AlertTriangle class="w-3 h-3" />
+										<span>Diagnostics ({res().diagnostics.length})</span>
+									</div>
+									<For each={res().diagnostics}>
+										{(d) => (
+											<button
+												type="button"
+												onClick={() => props.onOpenFile(d.filePath, d.line, d.col)}
+												class="w-full text-left px-2 py-1 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] hover:border-[var(--lw-amber)] text-[10.5px] font-mono-code space-y-0.5"
+											>
+												<div class="flex items-center justify-between gap-2">
+													<span
+														class={
+															d.severity === "error"
+																? "text-rose-400 font-semibold"
+																: "text-[var(--lw-amber)] font-semibold"
+														}
+													>
+														{d.severity.toUpperCase()}
+													</span>
+													<span class="text-[var(--lw-muted)] truncate">
+														{d.filePath.split(/[/\\]/).pop()}:{d.line}:{d.col}
+													</span>
+												</div>
+												<div class="text-[var(--lw-text)] line-clamp-2">
+													{d.message}
+												</div>
+											</button>
+										)}
+									</For>
+								</div>
+							</Show>
 							<pre class="max-h-44 overflow-y-auto lw-scroll p-2 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[10.5px] font-mono-code whitespace-pre-wrap break-words text-[var(--lw-text)]">
 								{res().output}
 							</pre>

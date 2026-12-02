@@ -20,10 +20,34 @@ import type {
 } from "./aiTypes";
 import type {
 	CppAssemblyResult,
+	CppRunConfig,
 	DebugSessionState,
 	GitRepoSummary,
 	PolyglotRunResult,
 } from "./ideTypes";
+import type {
+	ApiHttpResponse,
+	ApiSavedRequest,
+	BinaryFileEntry,
+	BinaryInspectionResult,
+	CmakeDepsSnapshot,
+	DbDataSourceItem,
+	DbQueryResult,
+	DbTableSchema,
+	FileComplexityMetrics,
+	GdbDisasmLine,
+	GdbRegisterEntry,
+	GdbThreadInfo,
+	GhRunWatchEvent,
+	GitBlameLineInfo,
+	GitGhStudioSnapshot,
+	ProfilerResult,
+	TestExecutionResult,
+	TestFrameworkId,
+	TestSuiteDiscoveryResult,
+	TodoRadarItem,
+	WorkspaceTaskItem,
+} from "./studioTypes";
 import type { LongwangTheme } from "./themeTypes";
 import type { ToolchainResolutionReport } from "./toolchainTypes";
 import type {
@@ -361,8 +385,33 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 					filePath: string;
 					preferredCompilerId?: string;
 					cppStandard?: "c++23" | "c++20" | "c++17";
+					args?: string;
 				};
 				response: CppBuildResult;
+			};
+			cppRunConfigsList: {
+				params: { rootPath: string };
+				response: { configs: CppRunConfig[] };
+			};
+			cppRunConfigSave: {
+				params: { config: CppRunConfig };
+				response: { configs: CppRunConfig[] };
+			};
+			cppRunConfigDelete: {
+				params: { rootPath: string; id: string };
+				response: { configs: CppRunConfig[] };
+			};
+			cppPrepareRunConfig: {
+				params: {
+					rootPath: string;
+					config: CppRunConfig;
+					preferredCompilerId?: string;
+				};
+				response: {
+					buildResult: CppBuildResult;
+					executablePath: string | null;
+					cwd: string;
+				};
 			};
 			cppFormat: {
 				params: { filePath: string; source: string; rootPath: string };
@@ -493,6 +542,9 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				params: {
 					targetPath: string;
 					breakpoints: Array<{ filePath: string; line: number }>;
+					args?: string;
+					cwd?: string;
+					cppStandard?: "c++23" | "c++20" | "c++17";
 				};
 				response: DebugSessionState;
 			};
@@ -508,6 +560,18 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 			};
 			dbgAddBreakpoint: {
 				params: { filePath: string; line: number };
+				response: { ok: boolean };
+			};
+			dbgRemoveBreakpoint: {
+				params: { filePath: string; line: number };
+				response: { ok: boolean };
+			};
+			dbgClearBreakpoints: {
+				params: undefined;
+				response: { ok: boolean };
+			};
+			dbgConsoleCmd: {
+				params: { command: string };
 				response: { ok: boolean };
 			};
 			extRun: {
@@ -638,6 +702,22 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				params: { threadId: string };
 				response: { ok: boolean };
 			};
+			aiInlineComplete: {
+				params: {
+					providerId: AiProviderId;
+					modelId?: string;
+					filePath: string;
+					languageId: string;
+					prefix: string;
+					suffix: string;
+				};
+				response: {
+					ok: boolean;
+					suggestion: string;
+					modelId?: string;
+					error?: string;
+				};
+			};
 			aiResolveApproval: {
 				params: {
 					source: "ai" | "acp";
@@ -717,6 +797,153 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				};
 				response: { ok: boolean; chats: WorkspaceArchivedChat[] };
 			};
+			// v0.4.0 Studio Extensions RPCs
+			dbgSetCondition: {
+				params: { filePath: string; line: number; condition: string };
+				response: { ok: boolean; error?: string };
+			};
+			dbgGetThreads: {
+				params: undefined;
+				response: { threads: GdbThreadInfo[] };
+			};
+			dbgSelectThread: {
+				params: { threadId: string };
+				response: DebugSessionState;
+			};
+			dbgReadMemory: {
+				params: { addressExpr: string; count?: number };
+				response: { ok: boolean; begin: string; hexLines: string[]; error?: string };
+			};
+			dbgGetRegisters: {
+				params: undefined;
+				response: { registers: GdbRegisterEntry[] };
+			};
+			dbgDisassemble: {
+				params: undefined;
+				response: { lines: GdbDisasmLine[] };
+			};
+			studioGitGhSnapshot: {
+				params: { rootPath: string };
+				response: GitGhStudioSnapshot;
+			};
+			studioGitGhAction: {
+				params: { rootPath: string; tool: "git" | "gh"; args: string[] };
+				response: { ok: boolean; output: string };
+			};
+			studioGhWatchStart: {
+				params: { rootPath: string; runId: number };
+				response: { started: boolean; error?: string };
+			};
+			studioGhWatchStop: {
+				params: undefined;
+				response: { ok: boolean };
+			};
+			studioTestsDiscover: {
+				params: { rootPath: string };
+				response: TestSuiteDiscoveryResult;
+			};
+			studioTestsRun: {
+				params: {
+					rootPath: string;
+					framework: TestFrameworkId;
+					testName?: string;
+					filePath?: string;
+					testId?: string;
+				};
+				response: TestExecutionResult;
+			};
+			studioCmakeInspect: {
+				params: { rootPath: string };
+				response: CmakeDepsSnapshot;
+			};
+			studioCmakeGeneratePresets: {
+				params: { rootPath: string };
+				response: { ok: boolean; path: string; error?: string };
+			};
+			studioCmakeAction: {
+				params: {
+					rootPath: string;
+					action: "configure-preset" | "build-preset" | "test-preset" | "vcpkg-search" | "vcpkg-install" | "conan-search";
+					arg: string;
+				};
+				response: { ok: boolean; output: string };
+			};
+			studioProfClangTrace: {
+				params: { filePath: string; cppStandard?: "c++23" | "c++20" | "c++17" };
+				response: ProfilerResult;
+			};
+			studioProfNinjaLog: {
+				params: { rootPath: string };
+				response: ProfilerResult;
+			};
+			studioProfMicroBench: {
+				params: { cwd: string; command: string; iterations?: number };
+				response: ProfilerResult;
+			};
+			studioApiList: {
+				params: { rootPath: string };
+				response: { requests: ApiSavedRequest[] };
+			};
+			studioApiSave: {
+				params: { request: ApiSavedRequest };
+				response: { requests: ApiSavedRequest[] };
+			};
+			studioApiDelete: {
+				params: { rootPath: string; id: string };
+				response: { requests: ApiSavedRequest[] };
+			};
+			studioApiExecute: {
+				params: { method: string; url: string; headersJson: string; body?: string };
+				response: ApiHttpResponse;
+			};
+			studioDbList: {
+				params: { rootPath: string };
+				response: { sources: DbDataSourceItem[] };
+			};
+			studioDbSchema: {
+				params: { sourcePath: string };
+				response: { tables: DbTableSchema[] };
+			};
+			studioDbQuery: {
+				params: { sourcePath: string; sql: string };
+				response: DbQueryResult;
+			};
+			studioBinList: {
+				params: { rootPath: string };
+				response: { files: BinaryFileEntry[] };
+			};
+			studioBinInspect: {
+				params: { filePath: string; hexOffset?: number; includeDisasm?: boolean };
+				response: BinaryInspectionResult;
+			};
+			studioBlameFile: {
+				params: { filePath: string; rootPath: string };
+				response: { ok: boolean; lines: GitBlameLineInfo[]; authors: Record<string, number>; error?: string };
+			};
+			studioTodoRadar: {
+				params: { rootPath: string };
+				response: { items: TodoRadarItem[] };
+			};
+			studioFileMetrics: {
+				params: { source: string };
+				response: FileComplexityMetrics;
+			};
+			studioTasksList: {
+				params: { rootPath: string };
+				response: { tasks: WorkspaceTaskItem[] };
+			};
+			studioTaskSave: {
+				params: { rootPath: string; task: WorkspaceTaskItem };
+				response: { tasks: WorkspaceTaskItem[] };
+			};
+			studioTaskDelete: {
+				params: { rootPath: string; id: string };
+				response: { tasks: WorkspaceTaskItem[] };
+			};
+			studioTaskRunCaptured: {
+				params: { command: string; cwd: string };
+				response: { ok: boolean; exitCode: number; elapsedMs: number; output: string };
+			};
 		};
 		messages: Record<never, unknown>;
 	};
@@ -730,6 +957,7 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 			dbgState: DebugSessionState;
 			aiStream: AiStreamEvent;
 			externalFileUpdated: { filePath: string; content: string };
+			ghRunWatch: GhRunWatchEvent;
 		};
 	};
 }

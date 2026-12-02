@@ -28,6 +28,7 @@ import type {
 } from "../shared/extensionTypes";
 import type {
 	CppAssemblyResult,
+	CppRunConfig,
 	DebugSessionState,
 	GitRepoSummary,
 	PolyglotRunResult,
@@ -48,6 +49,7 @@ import type {
 	AiChatMessage,
 	AiCredentialView,
 	AiPendingApproval,
+	AiProviderId,
 	AiProviderMeta,
 	AiThreadSummary,
 	AiToolCallRecord,
@@ -171,6 +173,15 @@ export default function App() {
 	const [polyglotRunResult, setPolyglotRunResult] = createSignal<PolyglotRunResult | null>(null);
 	const [polyglotRunning, setPolyglotRunning] = createSignal(false);
 	const [breakpointsByFile, setBreakpointsByFile] = createSignal<Record<string, number[]>>({});
+	const [cppRunConfigs, setCppRunConfigs] = createSignal<CppRunConfig[]>([]);
+	const [activeCppRunConfigId, setActiveCppRunConfigId] = createSignal("");
+	const [sidebarWidth, setSidebarWidth] = createSignal(
+		Math.max(240, Math.min(600, Number(localStorage.getItem("lw-sidebar-w")) || 304)),
+	);
+	const [bottomHeight, setBottomHeight] = createSignal(
+		Math.max(130, Math.min(520, Number(localStorage.getItem("lw-bottom-h")) || 256)),
+	);
+	const [resizingPane, setResizingPane] = createSignal<"sidebar" | "terminal" | null>(null);
 	const [debugState, setDebugState] = createSignal<DebugSessionState>({
 		active: false,
 		paused: false,
@@ -254,6 +265,9 @@ export default function App() {
 	const [aiArchivedChats, setAiArchivedChats] = createSignal<WorkspaceArchivedChat[]>([]);
 	const [acpArchivedStorageDir, setAcpArchivedStorageDir] = createSignal("");
 	const [acpArchivedChats, setAcpArchivedChats] = createSignal<WorkspaceArchivedChat[]>([]);
+	const [inlineAiEnabled, setInlineAiEnabled] = createSignal(false);
+	const [inlineAiProvider, setInlineAiProvider] = createSignal<AiProviderId>("openai");
+	const [inlineAiModel, setInlineAiModel] = createSignal("");
 
 	const [newEntryState, setNewEntryState] = createSignal<{
 		parentDir: string;
@@ -423,6 +437,14 @@ export default function App() {
 		if (!selectedShellId() && info.toolchain.activeShellId) {
 			setSelectedShellId(info.toolchain.activeShellId);
 		}
+		const rcRes = await hostRpc.cppRunConfigsList({ rootPath: root });
+		setCppRunConfigs(rcRes.configs);
+		if (
+			activeCppRunConfigId() &&
+			!rcRes.configs.some((c) => c.id === activeCppRunConfigId())
+		) {
+			setActiveCppRunConfigId("");
+		}
 	}
 
 	let outlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -544,8 +566,19 @@ export default function App() {
 			? current.filter((l) => l !== line)
 			: [...current, line].sort((a, b) => a - b);
 		setBreakpointsByFile((prev) => ({ ...prev, [filePath]: next }));
-		if (!exists && debugState().active) {
-			void hostRpc.dbgAddBreakpoint({ filePath, line });
+		if (debugState().active) {
+			if (!exists) {
+				void hostRpc.dbgAddBreakpoint({ filePath, line });
+			} else {
+				void hostRpc.dbgRemoveBreakpoint({ filePath, line });
+			}
+		}
+	}
+
+	function clearAllBreakpoints() {
+		setBreakpointsByFile({});
+		if (debugState().active) {
+			void hostRpc.dbgClearBreakpoints();
 		}
 	}
 
@@ -563,12 +596,63 @@ export default function App() {
 		setIdeMode("cpp-ide");
 		setShowSidebar(true);
 		setSidebarTab("cpp");
+		const activeCfg = cppRunConfigs().find((c) => c.id === activeCppRunConfigId());
 		const st = await hostRpc.dbgStart({
 			targetPath: tab.path,
 			breakpoints: allBreakpointsList(),
+			args: activeCfg?.args,
+			cwd: activeCfg?.cwd,
+			cppStandard: activeCfg?.cppStandard ?? cppStandard(),
 		});
 		setDebugState(st);
 		showToast(st.active ? "GDB/MI debug session started" : "GDB launch failed");
+	}
+
+	async function handleStartDebugConfig() {
+		const cfg = cppRunConfigs().find((c) => c.id === activeCppRunConfigId());
+		if (!cfg || cfg.mode === "active-file") {
+			return handleStartDebug();
+		}
+		if (!gdbExtEnabled()) {
+			showToast("Enable GDB/MI Debugger UI extension first");
+			return;
+		}
+		await saveAllDirty();
+		setIdeMode("cpp-ide");
+		setShowSidebar(true);
+		setSidebarTab("cpp");
+		setCppBuilding(true);
+		try {
+			const dbgCfg: CppRunConfig = {
+				...cfg,
+				buildConfig: cfg.buildConfig === "Release" ? "Debug" : cfg.buildConfig,
+			};
+			const prep = await hostRpc.cppPrepareRunConfig({
+				rootPath: workspaceRoot(),
+				config: dbgCfg,
+				preferredCompilerId: preferredCompilerId() || undefined,
+			});
+			setCppBuildResult(prep.buildResult);
+			if (!prep.buildResult.ok || !prep.executablePath) {
+				showToast("Debug target build failed or .exe not found");
+				return;
+			}
+			const st = await hostRpc.dbgStart({
+				targetPath: prep.executablePath,
+				breakpoints: allBreakpointsList(),
+				args: cfg.args,
+				cwd: prep.cwd,
+				cppStandard: cfg.cppStandard,
+			});
+			setDebugState(st);
+			showToast(
+				st.active
+					? `GDB debugging "${cfg.name}"`
+					: "GDB launch failed",
+			);
+		} finally {
+			setCppBuilding(false);
+		}
 	}
 
 	async function handleDebugAction(
@@ -1107,10 +1191,15 @@ export default function App() {
 		}
 	}
 
-	async function handleRunExeInPty(exePath: string, args: string) {
+	async function handleRunExeInPty(
+		exePath: string,
+		args: string,
+		cwd = workspaceRoot(),
+	) {
 		setShowTerminal(true);
+		setBottomTab("terminal");
 		const spawned = await hostRpc.ptySpawn({
-			cwd: workspaceRoot(),
+			cwd: cwd || workspaceRoot(),
 			cols: 110,
 			rows: 24,
 			shellId: selectedShellId() || undefined,
@@ -1122,6 +1211,146 @@ export default function App() {
 				data: `& "${exePath}"${argPart}\r`,
 			});
 		}
+	}
+
+	async function handleUnifiedCppRun() {
+		const cfg = cppRunConfigs().find((c) => c.id === activeCppRunConfigId());
+		if (!cfg || cfg.mode === "active-file") {
+			const tab = activeTab();
+			if (!tab || !isCppFile(tab.path)) {
+				showToast("Open a C/C++ file or select a Run Configuration first");
+				return;
+			}
+			if (tab.dirty) await saveActiveFile();
+			setCppBuilding(true);
+			setShowSidebar(true);
+			setSidebarTab("cpp");
+			try {
+				const res = await hostRpc.cppRunSingle({
+					filePath: tab.path,
+					preferredCompilerId: preferredCompilerId() || undefined,
+					cppStandard: cfg?.cppStandard ?? cppStandard(),
+					args: cfg?.args ?? "",
+				});
+				setCppBuildResult(res);
+				showToast(
+					res.ok
+						? `Ran ${tab.name} (${res.elapsedMs}ms)`
+						: `Run Failed (exit ${res.exitCode})`,
+				);
+			} finally {
+				setCppBuilding(false);
+			}
+			return;
+		}
+
+		await saveAllDirty();
+		setCppBuilding(true);
+		setShowSidebar(true);
+		setSidebarTab("cpp");
+		try {
+			const res = await hostRpc.cppPrepareRunConfig({
+				rootPath: workspaceRoot(),
+				config: cfg,
+				preferredCompilerId: preferredCompilerId() || undefined,
+			});
+			setCppBuildResult(res.buildResult);
+			await refreshCppInfo();
+			if (res.buildResult.ok && res.executablePath) {
+				await handleRunExeInPty(res.executablePath, cfg.args, res.cwd);
+				showToast(`Launched "${cfg.name}" in ConPTY`);
+			} else {
+				showToast(
+					res.buildResult.ok
+						? `No .exe built for target "${cfg.targetName || cfg.name}"`
+						: `Build failed (${res.buildResult.diagnostics.length} diagnostics)`,
+				);
+			}
+		} finally {
+			setCppBuilding(false);
+		}
+	}
+
+	async function handleSaveCppRunConfig(config: CppRunConfig) {
+		const res = await hostRpc.cppRunConfigSave({ config });
+		setCppRunConfigs(res.configs);
+		showToast(`Saved Run Config "${config.name}"`);
+	}
+
+	async function handleDeleteCppRunConfig(id: string) {
+		const res = await hostRpc.cppRunConfigDelete({
+			rootPath: workspaceRoot(),
+			id,
+		});
+		setCppRunConfigs(res.configs);
+		if (activeCppRunConfigId() === id) setActiveCppRunConfigId("");
+		showToast("Deleted Run Config");
+	}
+
+	async function handleRequestInlineCompletion(params: {
+		filePath: string;
+		languageId: string;
+		prefix: string;
+		suffix: string;
+	}): Promise<string | null> {
+		if (!inlineAiEnabled()) return null;
+		const res = await hostRpc.aiInlineComplete({
+			providerId: inlineAiProvider(),
+			modelId: inlineAiModel() || undefined,
+			filePath: params.filePath,
+			languageId: params.languageId,
+			prefix: params.prefix,
+			suffix: params.suffix,
+		});
+		return res.ok && res.suggestion ? res.suggestion : null;
+	}
+
+	function startResizeSidebar(e: MouseEvent) {
+		e.preventDefault();
+		const startX = e.clientX;
+		const initialW = sidebarWidth();
+		setResizingPane("sidebar");
+		document.body.style.userSelect = "none";
+		document.body.style.cursor = "col-resize";
+
+		const onMove = (ev: MouseEvent) => {
+			const next = Math.max(240, Math.min(620, initialW + (ev.clientX - startX)));
+			setSidebarWidth(next);
+		};
+		const onUp = () => {
+			window.removeEventListener("mousemove", onMove);
+			window.removeEventListener("mouseup", onUp);
+			document.body.style.userSelect = "";
+			document.body.style.cursor = "";
+			setResizingPane(null);
+			localStorage.setItem("lw-sidebar-w", String(sidebarWidth()));
+		};
+		window.addEventListener("mousemove", onMove);
+		window.addEventListener("mouseup", onUp);
+	}
+
+	function startResizeTerminal(e: MouseEvent) {
+		e.preventDefault();
+		const startY = e.clientY;
+		const initialH = bottomHeight();
+		setResizingPane("terminal");
+		document.body.style.userSelect = "none";
+		document.body.style.cursor = "row-resize";
+
+		const onMove = (ev: MouseEvent) => {
+			const next = Math.max(130, Math.min(540, initialH + (startY - ev.clientY)));
+			setBottomHeight(next);
+		};
+		const onUp = () => {
+			window.removeEventListener("mousemove", onMove);
+			window.removeEventListener("mouseup", onUp);
+			document.body.style.userSelect = "";
+			document.body.style.cursor = "";
+			setResizingPane(null);
+			localStorage.setItem("lw-bottom-h", String(bottomHeight()));
+		};
+		window.addEventListener("mousemove", onMove);
+		window.addEventListener("mouseup", onUp);
 	}
 
 	function isPathInsideWorkspace(filePath: string, root: string): boolean {
@@ -1309,7 +1538,8 @@ export default function App() {
 		{ id: "cpp-build", category: "C++", label: "Dragon Kiln: Build CMake Project (Release)", shortcut: "Ctrl+Shift+B", run: () => void handleCppBuild("Release") },
 		{ id: "cpp-clean", category: "C++", label: "Dragon Kiln: Clean CMake Build Artifacts", run: () => void handleCppClean() },
 		{ id: "cpp-test", category: "C++", label: "Dragon Kiln: Run CTest Suite", run: () => void handleCppTest() },
-		{ id: "cpp-run", category: "C++", label: "Dragon Kiln: Compile & Run Active C/C++ File", shortcut: "F5", run: () => void handleCppRunSingle() },
+		{ id: "cpp-run", category: "C++", label: "Dragon Kiln: Unified Run (Active File / Run Config)", shortcut: "F5", run: () => void handleUnifiedCppRun() },
+		{ id: "cpp-run-file", category: "C++", label: "Dragon Kiln: Compile & Run Active C/C++ File", run: () => void handleCppRunSingle() },
 		{ id: "cpp-format", category: "C++", label: "Dragon Kiln: Format Buffer with clang-format", shortcut: "Shift+Alt+F", run: () => void handleCppFormat() },
 		{ id: "cpp-companion", category: "C++", label: "Dragon Kiln: Switch Header / Source", shortcut: "Alt+O", run: () => void handleCppSwitchCompanion() },
 		{ id: "cpp-create-companion", category: "C++", label: "Dragon Kiln: Create Companion Header / Source (.hpp/.cpp)", run: () => void handleCppCreateCompanion() },
@@ -1348,6 +1578,23 @@ export default function App() {
 				if (cmd.id === "open-git-scm") {
 					setShowSidebar(true);
 					setSidebarTab("git");
+					return;
+				}
+				const studioMap: Record<string, SidebarTab> = {
+					"open-studio-git-gh": "gh-studio",
+					"open-studio-debug-watch": "debug-studio",
+					"open-studio-test-explorer": "test-explorer",
+					"open-studio-cmake-presets": "cmake-presets",
+					"open-studio-perf-profiler": "perf-profiler",
+					"open-studio-api-client": "api-client",
+					"open-studio-db-browser": "db-browser",
+					"open-studio-binary-inspector": "binary-inspector",
+					"open-studio-code-lens": "code-lens",
+					"open-studio-task-runner": "task-runner",
+				};
+				if (studioMap[cmd.id]) {
+					setShowSidebar(true);
+					setSidebarTab(studioMap[cmd.id]);
 					return;
 				}
 				if (cmd.id === "open-diff-view") return setDiffModalOpen(true);
@@ -1435,7 +1682,7 @@ export default function App() {
 				{ id: "m-build", label: "Build CMake Project", shortcut: "Ctrl+Shift+B", action: () => void handleCppBuild("Release") },
 				{ id: "m-clean", label: "Clean Build", action: () => void handleCppClean() },
 				{ id: "m-ctest", label: "Run CTest Suite", action: () => void handleCppTest() },
-				{ id: "m-run", label: "Compile & Run Active File", shortcut: "F5", action: () => void handleCppRunSingle() },
+				{ id: "m-run", label: "Run Project / Active File", shortcut: "F5", action: () => void handleUnifiedCppRun() },
 				{ separator: true },
 				{ id: "m-fmt", label: "Format with clang-format", shortcut: "Shift+Alt+F", action: () => void handleCppFormat() },
 				{ id: "m-companion", label: "Switch Header / Source", shortcut: "Alt+O", action: () => void handleCppSwitchCompanion() },
@@ -1600,7 +1847,7 @@ export default function App() {
 				void handleRunPolyglot();
 			} else if (e.key === "F5") {
 				e.preventDefault();
-				void handleCppRunSingle();
+				void handleUnifiedCppRun();
 			} else if (e.ctrlKey && e.shiftKey && key === "g") {
 				e.preventDefault();
 				setShowSidebar(true);
@@ -1784,7 +2031,7 @@ export default function App() {
 				visible={splashVisible()}
 				stage={splashStage()}
 				progress={splashProgress()}
-				version={updateResult()?.currentVersion ?? "0.3.0"}
+				version={updateResult()?.currentVersion ?? "0.4.0"}
 			/>
 
 			{/* Still-by-default & Cyclical Video/Still Dragon Palace Backdrop */}
@@ -1889,14 +2136,37 @@ export default function App() {
 				</Show>
 
 				{/* Main Workbench Body */}
-				<div class="flex-1 flex min-h-0 overflow-hidden">
+				<div class="flex-1 flex min-h-0 overflow-hidden relative">
+					<Show when={resizingPane() !== null}>
+						<div class="fixed inset-0 z-50 cursor-inherit" />
+					</Show>
 					<Show when={showSidebar()}>
 						<Sidebar
 							activeTab={sidebarTab()}
 							onSelectTab={setSidebarTab}
+							widthPx={sidebarWidth()}
 							workspaceRoot={workspaceRoot()}
 							activeFile={activePath()}
+							activeText={activeTab()?.text ?? ""}
 							activeIsCpp={activeIsCpp()}
+							hasStudioSlot={hasSlot}
+							onRunInTerminal={async (command, cwd) => {
+								setShowTerminal(true);
+								setBottomTab("terminal");
+								const spawned = await hostRpc.ptySpawn({
+									cwd: cwd || workspaceRoot(),
+									cols: 110,
+									rows: 24,
+									shellId: selectedShellId() || undefined,
+								});
+								if (spawned.ok) {
+									await hostRpc.ptyWrite({
+										ptyId: spawned.ptyId,
+										data: `${command}\r`,
+									});
+								}
+							}}
+							onToast={showToast}
 							pieceStats={activeTab()?.stats ?? null}
 							loroMeta={activeLoroMeta()}
 							snapshots={snapshots()}
@@ -2029,9 +2299,20 @@ export default function App() {
 							}
 							onRunExecutableInPty={handleRunExeInPty}
 							onStartDebug={handleStartDebug}
+							onStartDebugConfig={handleStartDebugConfig}
 							onDebugAction={handleDebugAction}
 							onDebugEval={async (expr) => (await hostRpc.dbgEval({ expr })).value}
+							onDebugConsoleCmd={async (command) => {
+								await hostRpc.dbgConsoleCmd({ command });
+							}}
 							onRemoveBreakpoint={(fp, ln) => toggleBreakpoint(fp, ln)}
+							onClearBreakpoints={clearAllBreakpoints}
+							cppRunConfigs={cppRunConfigs()}
+							activeCppRunConfigId={activeCppRunConfigId()}
+							onSelectCppRunConfig={setActiveCppRunConfigId}
+							onSaveCppRunConfig={handleSaveCppRunConfig}
+							onDeleteCppRunConfig={handleDeleteCppRunConfig}
+							onUnifiedCppRun={handleUnifiedCppRun}
 							onExploreCpp={handleExploreCpp}
 							onRefreshGit={() => refreshGitSummary()}
 							onStageGit={async (relPath) => {
@@ -2368,6 +2649,28 @@ export default function App() {
 								);
 								showToast(`Inserted snippet into ${tab.name}`);
 							}}
+							inlineAiEnabled={inlineAiEnabled()}
+							onToggleInlineAi={(enabled, pid, mid) => {
+								setInlineAiEnabled(enabled);
+								setInlineAiProvider(pid);
+								setInlineAiModel(mid);
+								showToast(
+									enabled
+										? `Inline BYOK Autocomplete ON (${pid}/${mid || "default"})`
+										: "Inline BYOK Autocomplete OFF",
+								);
+							}}
+							onInlineAiConfigChange={(pid, mid) => {
+								setInlineAiProvider(pid);
+								setInlineAiModel(mid);
+							}}
+						/>
+						<div
+							role="separator"
+							aria-orientation="vertical"
+							aria-label="Resize sidebar"
+							onMouseDown={startResizeSidebar}
+							class={`lw-resizer-v ${resizingPane() === "sidebar" ? "is-dragging" : ""}`}
 						/>
 					</Show>
 
@@ -2418,7 +2721,7 @@ export default function App() {
 							onGoForward={() => void goForwardHistory()}
 							onJumpLine={(line) => setJumpTarget({ line, col: 1, nonce: Date.now() })}
 							rightControls={
-								<div class="flex items-center gap-1 px-2 border-l border-[var(--lw-border)] shrink-0">
+								<div class="flex flex-wrap items-center gap-1 px-2 py-1 border-l border-[var(--lw-border)] min-w-0">
 									<Show when={minimapExtEnabled()}>
 										<button
 											type="button"
@@ -2489,9 +2792,9 @@ export default function App() {
 										</button>
 										<button
 											type="button"
-											title="Compile & Run Current C/C++ File (F5)"
+											title="Unified Run (Active File / Selected Run Config) (F5)"
 											disabled={cppBuilding()}
-											onClick={() => void handleCppRunSingle()}
+											onClick={() => void handleUnifiedCppRun()}
 											class="px-1.5 py-0.5 rounded-[calc(var(--lw-radius)-2px)] lw-btn-amber text-[11px] flex items-center gap-1"
 										>
 											<Play class="w-3 h-3" />
@@ -2528,7 +2831,7 @@ export default function App() {
 						{/* Flashy Dragon Kiln C++23 Full IDE HUD Bar */}
 						<Show when={ideMode() === "cpp-ide"}>
 							<div class="px-3 py-1.5 lw-kiln-hud flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
-								<div class="flex items-center gap-2">
+								<div class="flex flex-wrap items-center gap-2 min-w-0">
 									<span class="px-1.5 py-0.5 rounded bg-[var(--lw-amber)] text-[#140802] font-bold tracking-wider text-[10px]">
 										DRAGON KILN PRO
 									</span>
@@ -2539,7 +2842,7 @@ export default function App() {
 											setPreferredCompilerId(e.currentTarget.value);
 											void refreshCppInfo();
 										}}
-										class="px-1.5 py-0.5 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] font-mono-code text-[11px]"
+										class="px-1.5 py-0.5 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] font-mono-code text-[11px] max-w-[170px]"
 									>
 										<For each={cppInfo()?.toolchain.compilers ?? []}>
 											{(comp) => <option value={comp.id}>{comp.name}</option>}
@@ -2559,15 +2862,26 @@ export default function App() {
 										<option value="c++20">C++20</option>
 										<option value="c++17">C++17</option>
 									</select>
+									<select
+										aria-label="HUD C++ Run Configuration"
+										value={activeCppRunConfigId()}
+										onChange={(e) => setActiveCppRunConfigId(e.currentTarget.value)}
+										class="px-1.5 py-0.5 rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] text-[11px] max-w-[180px]"
+									>
+										<option value="">Run: Active File</option>
+										<For each={cppRunConfigs()}>
+											{(cfg) => <option value={cfg.id}>Run: {cfg.name}</option>}
+										</For>
+									</select>
 									<Show when={activeStickyScope()}>
 										{(sc) => (
-											<span class="hidden md:inline font-mono-code text-[var(--lw-jade)]">
+											<span class="hidden md:inline font-mono-code text-[var(--lw-jade)] truncate max-w-[200px]">
 												in {sc().kind} {sc().name}
 											</span>
 										)}
 									</Show>
 								</div>
-								<div class="flex items-center gap-1.5">
+								<div class="flex flex-wrap items-center gap-1.5 min-w-0">
 									<button
 										type="button"
 										disabled={cppBuilding()}
@@ -2579,15 +2893,21 @@ export default function App() {
 									<button
 										type="button"
 										disabled={cppBuilding()}
-										onClick={() => void handleCppRunSingle()}
+										onClick={() => void handleUnifiedCppRun()}
 										class="px-2 py-0.5 rounded lw-btn-amber font-semibold"
 									>
-										Run F5
+										{activeCppRunConfigId()
+											? `Run ${cppRunConfigs().find((c) => c.id === activeCppRunConfigId())?.name ?? "F5"}`
+											: "Run F5"}
 									</button>
 									<Show when={gdbExtEnabled()}>
 										<button
 											type="button"
-											onClick={() => void handleStartDebug()}
+											onClick={() =>
+												void (activeCppRunConfigId()
+													? handleStartDebugConfig()
+													: handleStartDebug())
+											}
 											class="px-2 py-0.5 rounded border border-rose-500/50 bg-rose-500/15 text-rose-300 font-medium"
 										>
 											{debugState().active ? "Restart GDB" : "Debug Shift+F5"}
@@ -2712,6 +3032,7 @@ export default function App() {
 										debugLine={activeDebugLineForCurrentTab()}
 										wordWrap={wordWrap()}
 										fontSize={fontSize()}
+										inlineAiEnabled={inlineAiEnabled()}
 										jumpToLine={jumpTarget()}
 										onBufferChange={handleBufferChange}
 										onCursorChange={(line, col, sel) =>
@@ -2720,6 +3041,7 @@ export default function App() {
 										onSaveRequest={() => void saveActiveFile()}
 										onGoToDefinition={(sym) => void handleGoToDefinition(sym)}
 										onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
+										onRequestInlineCompletion={handleRequestInlineCompletion}
 									/>
 								)}
 							</Show>
@@ -2734,8 +3056,16 @@ export default function App() {
 						</main>
 
 						<Show when={showTerminal()}>
+							<div
+								role="separator"
+								aria-orientation="horizontal"
+								aria-label="Resize bottom panel"
+								onMouseDown={startResizeTerminal}
+								class={`lw-resizer-h ${resizingPane() === "terminal" ? "is-dragging" : ""}`}
+							/>
 							<TerminalPanel
 								workspaceRoot={workspaceRoot()}
+								heightPx={bottomHeight()}
 								diagnosticsMap={diagnosticsMap()}
 								shells={toolchainReport()?.shells ?? []}
 								selectedShellId={selectedShellId()}
@@ -2758,8 +3088,8 @@ export default function App() {
 				</div>
 
 				{/* Imperial Status Bar */}
-				<footer class="h-6 px-3 border-t border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass flex items-center justify-between text-[11px] font-mono-code text-[var(--lw-muted)] shrink-0">
-					<div class="flex items-center gap-3 min-w-0">
+				<footer class="min-h-6 py-0.5 px-3 border-t border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] font-mono-code text-[var(--lw-muted)] shrink-0">
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 min-w-0">
 						<span class="text-[var(--lw-amber)] font-semibold">LONGWANG 龍王</span>
 						<Show when={gitExtEnabled() && gitSummary()?.isRepo}>
 							<button
@@ -2798,7 +3128,7 @@ export default function App() {
 							)}
 						</Show>
 					</div>
-					<div class="flex items-center gap-3 shrink-0">
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 shrink-0">
 						<Show when={updateResult()?.updateAvailable}>
 							<button
 								type="button"
@@ -2814,7 +3144,7 @@ export default function App() {
 							class="hover:text-[var(--lw-jade)]"
 							title="Check for Updates"
 						>
-							v{updateResult()?.currentVersion ?? "0.3.0"}
+							v{updateResult()?.currentVersion ?? "0.4.0"}
 						</button>
 						<button
 							type="button"
@@ -2984,7 +3314,7 @@ export default function App() {
 
 			<AboutModal
 				open={aboutModalOpen()}
-				version={updateResult()?.currentVersion ?? "0.3.0"}
+				version={updateResult()?.currentVersion ?? "0.4.0"}
 				coreVersion={coreVersion()}
 				onOpenDocs={() => setDocsModalOpen(true)}
 				onClose={() => setAboutModalOpen(false)}

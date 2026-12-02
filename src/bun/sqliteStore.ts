@@ -8,6 +8,8 @@ import type {
 	AiProviderId,
 	AiThreadSummary,
 } from "../shared/aiTypes";
+import type { CppRunConfig, CppRunConfigMode } from "../shared/ideTypes";
+import type { ApiSavedRequest, WorkspaceTaskItem } from "../shared/studioTypes";
 import type { CrdtSnapshotRecord, WrenPreset } from "../shared/rpcSchema";
 
 const DEFAULT_WREN_PRESETS: WrenPreset[] = [
@@ -66,10 +68,12 @@ System.print("Kept %(unique.count) unique sorted lines.")`,
 
 export class SqliteStore {
 	private db: Database;
+	readonly dbPath: string;
 
 	constructor(dbDir = join(homedir(), ".longwang")) {
 		mkdirSync(dbDir, { recursive: true });
-		this.db = new Database(join(dbDir, "longwang.db"), { create: true });
+		this.dbPath = join(dbDir, "longwang.db");
+		this.db = new Database(this.dbPath, { create: true });
 		this.migrate();
 	}
 
@@ -172,6 +176,43 @@ export class SqliteStore {
 		`);
 		this.db.run(`
 			CREATE INDEX IF NOT EXISTS idx_ai_msg_thread ON ai_messages(thread_id, created_at ASC);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS cpp_run_configs (
+				id TEXT PRIMARY KEY,
+				workspace_root TEXT NOT NULL,
+				name TEXT NOT NULL,
+				mode TEXT NOT NULL,
+				target_name TEXT,
+				executable_path TEXT,
+				args TEXT NOT NULL DEFAULT '',
+				cwd TEXT,
+				build_config TEXT NOT NULL DEFAULT 'Debug',
+				cpp_standard TEXT NOT NULL DEFAULT 'c++23',
+				updated_at INTEGER NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS api_saved_requests (
+				id TEXT PRIMARY KEY,
+				workspace_root TEXT NOT NULL,
+				name TEXT NOT NULL,
+				method TEXT NOT NULL,
+				url TEXT NOT NULL,
+				headers_json TEXT NOT NULL,
+				body TEXT NOT NULL,
+				updated_at INTEGER NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS custom_tasks (
+				id TEXT PRIMARY KEY,
+				workspace_root TEXT NOT NULL,
+				name TEXT NOT NULL,
+				command TEXT NOT NULL,
+				cwd TEXT NOT NULL,
+				detail TEXT
+			);
 		`);
 
 		const countRow = this.db
@@ -585,6 +626,175 @@ export class SqliteStore {
 				createdAt: r.created_at,
 			};
 		});
+	}
+
+	listCppRunConfigs(workspaceRoot: string): CppRunConfig[] {
+		const rows = this.db
+			.query(
+				`SELECT id, workspace_root as workspaceRoot, name, mode, target_name as targetName,
+				        executable_path as executablePath, args, cwd, build_config as buildConfig,
+				        cpp_standard as cppStandard, updated_at as updatedAt
+				 FROM cpp_run_configs WHERE workspace_root = ? ORDER BY updated_at DESC`,
+			)
+			.all(workspaceRoot) as Array<{
+			id: string;
+			workspaceRoot: string;
+			name: string;
+			mode: string;
+			targetName: string | null;
+			executablePath: string | null;
+			args: string;
+			cwd: string | null;
+			buildConfig: string;
+			cppStandard: string;
+			updatedAt: number;
+		}>;
+		return rows.map((r) => ({
+			id: r.id,
+			workspaceRoot: r.workspaceRoot,
+			name: r.name,
+			mode: (r.mode === "cmake-target" || r.mode === "executable"
+				? r.mode
+				: "active-file") as CppRunConfigMode,
+			targetName: r.targetName ?? undefined,
+			executablePath: r.executablePath ?? undefined,
+			args: r.args ?? "",
+			cwd: r.cwd ?? undefined,
+			buildConfig: (r.buildConfig === "Release" || r.buildConfig === "RelWithDebInfo"
+				? r.buildConfig
+				: "Debug") as CppRunConfig["buildConfig"],
+			cppStandard: (r.cppStandard === "c++20" || r.cppStandard === "c++17"
+				? r.cppStandard
+				: "c++23") as CppRunConfig["cppStandard"],
+			updatedAt: r.updatedAt,
+		}));
+	}
+
+	saveCppRunConfig(cfg: CppRunConfig): CppRunConfig[] {
+		this.db
+			.prepare(
+				`INSERT INTO cpp_run_configs
+				 (id, workspace_root, name, mode, target_name, executable_path, args, cwd, build_config, cpp_standard, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   name = excluded.name,
+				   mode = excluded.mode,
+				   target_name = excluded.target_name,
+				   executable_path = excluded.executable_path,
+				   args = excluded.args,
+				   cwd = excluded.cwd,
+				   build_config = excluded.build_config,
+				   cpp_standard = excluded.cpp_standard,
+				   updated_at = excluded.updated_at`,
+			)
+			.run(
+				cfg.id,
+				cfg.workspaceRoot,
+				cfg.name,
+				cfg.mode,
+				cfg.targetName ?? null,
+				cfg.executablePath ?? null,
+				cfg.args ?? "",
+				cfg.cwd ?? null,
+				cfg.buildConfig,
+				cfg.cppStandard,
+				cfg.updatedAt || Date.now(),
+			);
+		return this.listCppRunConfigs(cfg.workspaceRoot);
+	}
+
+	deleteCppRunConfig(workspaceRoot: string, id: string): CppRunConfig[] {
+		this.db
+			.prepare("DELETE FROM cpp_run_configs WHERE id = ? AND workspace_root = ?")
+			.run(id, workspaceRoot);
+		return this.listCppRunConfigs(workspaceRoot);
+	}
+
+	listApiRequests(workspaceRoot: string): ApiSavedRequest[] {
+		return this.db
+			.query(
+				`SELECT id, workspace_root as workspaceRoot, name, method, url,
+				        headers_json as headersJson, body, updated_at as updatedAt
+				 FROM api_saved_requests WHERE workspace_root = ? ORDER BY updated_at DESC`,
+			)
+			.all(workspaceRoot) as ApiSavedRequest[];
+	}
+
+	saveApiRequest(req: ApiSavedRequest): ApiSavedRequest[] {
+		this.db
+			.prepare(
+				`INSERT INTO api_saved_requests (id, workspace_root, name, method, url, headers_json, body, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   name = excluded.name,
+				   method = excluded.method,
+				   url = excluded.url,
+				   headers_json = excluded.headers_json,
+				   body = excluded.body,
+				   updated_at = excluded.updated_at`,
+			)
+			.run(
+				req.id,
+				req.workspaceRoot,
+				req.name,
+				req.method,
+				req.url,
+				req.headersJson,
+				req.body,
+				req.updatedAt || Date.now(),
+			);
+		return this.listApiRequests(req.workspaceRoot);
+	}
+
+	deleteApiRequest(workspaceRoot: string, id: string): ApiSavedRequest[] {
+		this.db
+			.prepare("DELETE FROM api_saved_requests WHERE id = ? AND workspace_root = ?")
+			.run(id, workspaceRoot);
+		return this.listApiRequests(workspaceRoot);
+	}
+
+	listCustomTasks(workspaceRoot: string): WorkspaceTaskItem[] {
+		const rows = this.db
+			.query(
+				`SELECT id, name, command, cwd, detail FROM custom_tasks WHERE workspace_root = ? ORDER BY name ASC`,
+			)
+			.all(workspaceRoot) as Array<{
+			id: string;
+			name: string;
+			command: string;
+			cwd: string;
+			detail: string | null;
+		}>;
+		return rows.map((r) => ({
+			id: r.id,
+			name: r.name,
+			command: r.command,
+			cwd: r.cwd,
+			source: "custom" as const,
+			detail: r.detail ?? undefined,
+		}));
+	}
+
+	saveCustomTask(workspaceRoot: string, task: WorkspaceTaskItem): WorkspaceTaskItem[] {
+		this.db
+			.prepare(
+				`INSERT INTO custom_tasks (id, workspace_root, name, command, cwd, detail)
+				 VALUES (?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   name = excluded.name,
+				   command = excluded.command,
+				   cwd = excluded.cwd,
+				   detail = excluded.detail`,
+			)
+			.run(task.id, workspaceRoot, task.name, task.command, task.cwd, task.detail ?? null);
+		return this.listCustomTasks(workspaceRoot);
+	}
+
+	deleteCustomTask(workspaceRoot: string, id: string): WorkspaceTaskItem[] {
+		this.db
+			.prepare("DELETE FROM custom_tasks WHERE id = ? AND workspace_root = ?")
+			.run(id, workspaceRoot);
+		return this.listCustomTasks(workspaceRoot);
 	}
 
 	close(): void {

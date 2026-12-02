@@ -4,7 +4,7 @@ export default {
 	app: {
 		name: "Longwang",
 		identifier: "dev.longwang.editor",
-		version: "0.3.0",
+		version: "0.4.0",
 	},
 	build: {
 		mainProcess: "bun",

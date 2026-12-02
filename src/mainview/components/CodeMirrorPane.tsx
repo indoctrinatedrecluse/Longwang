@@ -48,6 +48,10 @@ import {
 	setBreakpointsEffect,
 	setDebugLineEffect,
 } from "../lib/debugGutter";
+import {
+	createInlineGhostExtension,
+	setGhostSuggestionEffect,
+} from "../lib/inlineGhost";
 import { hostRpc } from "../lib/rpcClient";
 import { buildSyntaxExtension } from "../lib/themeEngine";
 
@@ -74,6 +78,7 @@ export interface CodeMirrorPaneProps {
 	debugLine?: number | null;
 	wordWrap: boolean;
 	fontSize: number;
+	inlineAiEnabled?: boolean;
 	jumpToLine?: { line: number; col: number; nonce: number } | null;
 	onBufferChange: (
 		filePath: string,
@@ -84,6 +89,12 @@ export interface CodeMirrorPaneProps {
 	onSaveRequest: () => void;
 	onGoToDefinition?: (symbol: string) => void;
 	onToggleBreakpoint?: (line: number) => void;
+	onRequestInlineCompletion?: (params: {
+		filePath: string;
+		languageId: string;
+		prefix: string;
+		suffix: string;
+	}) => Promise<string | null>;
 }
 
 const encoder = new TextEncoder();
@@ -106,6 +117,50 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	let suppressUpdate = false;
 	const [syntaxSettled, setSyntaxSettled] = createSignal(false);
 	let settleTimer: ReturnType<typeof setTimeout> | undefined;
+	let inlineTimer: ReturnType<typeof setTimeout> | undefined;
+	let inlineSeq = 0;
+
+	async function triggerInlineCompletion() {
+		if (!view || !props.inlineAiEnabled || !props.onRequestInlineCompletion) return;
+		const mainSel = view.state.selection.main;
+		if (!mainSel.empty) return;
+		const pos = mainSel.head;
+		const docText = view.state.doc.toString();
+		if (docText.trim().length < 3) return;
+		const reqSeq = ++inlineSeq;
+		const reqPath = props.filePath;
+		const langId = resolveLanguage(reqPath, props.resolvedGrammars ?? {}).languageId;
+		const prefix = docText.slice(Math.max(0, pos - 2400), pos);
+		const suffix = docText.slice(pos, Math.min(docText.length, pos + 800));
+		const suggestion = await props.onRequestInlineCompletion({
+			filePath: reqPath,
+			languageId: langId,
+			prefix,
+			suffix,
+		});
+		if (
+			!view ||
+			!props.inlineAiEnabled ||
+			reqSeq !== inlineSeq ||
+			props.filePath !== reqPath ||
+			view.state.selection.main.head !== pos ||
+			!suggestion
+		) {
+			return;
+		}
+		view.dispatch({
+			effects: setGhostSuggestionEffect.of({ pos, text: suggestion }),
+		});
+	}
+
+	function scheduleInlineCompletion() {
+		clearTimeout(inlineTimer);
+		inlineSeq++;
+		if (!props.inlineAiEnabled || !props.onRequestInlineCompletion) return;
+		inlineTimer = setTimeout(() => {
+			void triggerInlineCompletion();
+		}, 550);
+	}
 
 	function scheduleSyntaxSettle() {
 		setSyntaxSettled(false);
@@ -262,6 +317,9 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 				autocompletion({
 					override: [completionSource],
 				}),
+				createInlineGhostExtension(() => {
+					void triggerInlineCompletion();
+				}),
 				lspHover,
 				keymap.of([
 					...closeBracketsKeymap,
@@ -317,6 +375,10 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 							update.state.doc.toString(),
 							changes,
 						);
+						scheduleInlineCompletion();
+					} else if (update.selectionSet) {
+						clearTimeout(inlineTimer);
+						inlineSeq++;
 					}
 				}),
 			],
@@ -335,8 +397,18 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 
 	onCleanup(() => {
 		clearTimeout(settleTimer);
+		clearTimeout(inlineTimer);
 		view?.destroy();
 		view = undefined;
+	});
+
+	createEffect(() => {
+		const enabled = Boolean(props.inlineAiEnabled);
+		if (!enabled && view) {
+			clearTimeout(inlineTimer);
+			inlineSeq++;
+			view.dispatch({ effects: setGhostSuggestionEffect.of(null) });
+		}
 	});
 
 	createEffect(() => {

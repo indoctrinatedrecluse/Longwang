@@ -80,3 +80,19 @@ export interface CppAssemblyResult {
 	elapsedMs: number;
 	demangled: boolean;
 }
+
+export type CppRunConfigMode = "active-file" | "cmake-target" | "executable";
+
+export interface CppRunConfig {
+	id: string;
+	workspaceRoot: string;
+	name: string;
+	mode: CppRunConfigMode;
+	targetName?: string;
+	executablePath?: string;
+	args: string;
+	cwd?: string;
+	buildConfig: "Debug" | "Release" | "RelWithDebInfo";
+	cppStandard: "c++23" | "c++20" | "c++17";
+	updatedAt: number;
+}

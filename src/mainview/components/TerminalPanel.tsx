@@ -22,6 +22,7 @@ import { hostRpc, onPtyExit, onPtyOutput } from "../lib/rpcClient";
 
 export interface TerminalPanelProps {
 	workspaceRoot: string;
+	heightPx?: number;
 	diagnosticsMap: Record<string, LspDiagnostic[]>;
 	shells: ResolvedShell[];
 	selectedShellId: string;
@@ -223,9 +224,10 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 	return (
 		<section
 			aria-label="Bottom workbench panel"
-			class="h-64 shrink-0 border-t border-[var(--lw-border)] bg-[var(--lw-bg-panel)] flex flex-col"
+			style={props.heightPx ? { height: `${props.heightPx}px` } : undefined}
+			class={`${props.heightPx ? "" : "h-64 "}shrink-0 border-t border-[var(--lw-border)] bg-[var(--lw-bg-panel)] flex flex-col min-h-0`}
 		>
-			<div class="h-8 px-3 border-b border-[var(--lw-border)] flex items-center justify-between text-xs shrink-0">
+			<div class="min-h-8 py-1 px-3 border-b border-[var(--lw-border)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
 				<div class="flex items-center gap-3">
 					<button
 						type="button"

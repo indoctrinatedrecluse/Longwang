@@ -32,6 +32,7 @@ import {
 	formatCppSource,
 	groupCppDiagnosticsByFile,
 	inspectCppWorkspace,
+	resolveTargetExecutable,
 	runCppCTests,
 	scaffoldCpp23Project,
 	writeClangFormatConfig,
@@ -47,6 +48,15 @@ import {
 	gitUnstageFile,
 } from "./gitClient";
 import { LspManager } from "./lspClient";
+import { executeApiHttpRequest } from "./studioApiClient";
+import { discoverWorkspaceBinaries, inspectBinaryFile } from "./studioBinaryInspector";
+import { inspectCmakeAndDependencies, generateStarterCmakePresets, runCmakePresetOrPkgAction } from "./studioCmakeDeps";
+import { computeFileMetrics, getGitBlameForFile, scanWorkspaceTodoRadar } from "./studioCodeLens";
+import { discoverWorkspaceDatabases, executeDbQuery, inspectDbSchema } from "./studioDbBrowser";
+import { getGitGhStudioSnapshot, runGitOrGhAction, startGhRunWatch, stopGhRunWatch } from "./studioGitGh";
+import { analyzeNinjaBuildLog, runClangTimeTrace, runMicroBenchmark } from "./studioProfiler";
+import { discoverWorkspaceTasks, runWorkspaceTaskCaptured } from "./studioTaskRunner";
+import { discoverWorkspaceTests, runWorkspaceTests } from "./studioTestExplorer";
 import { compileCppExplorer, runPolyglotFile } from "./polyglotRunner";
 import {
 	NativeConPty,
@@ -71,6 +81,7 @@ import {
 	resolvePendingApproval,
 	runAiChatTurn,
 } from "./aiChatEngine";
+import { generateInlineCompletion } from "./aiInlineCompletion";
 import {
 	abortAcpTurn,
 	getAgyBinaryStatus,
@@ -583,11 +594,12 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return runCppCTests(rootPath);
 			},
 
-			cppRunSingle: async ({ filePath, preferredCompilerId, cppStandard }) => {
+			cppRunSingle: async ({ filePath, preferredCompilerId, cppStandard, args }) => {
 				const res = await compileAndRunSingleCpp(
 					filePath,
 					preferredCompilerId,
 					cppStandard,
+					args ?? "",
 				);
 				const grouped = groupCppDiagnosticsByFile(res.diagnostics);
 				for (const [fp, diagnostics] of Object.entries(grouped)) {
@@ -596,6 +608,61 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 					} catch {}
 				}
 				return res;
+			},
+
+			cppRunConfigsList: ({ rootPath }) => {
+				return { configs: store.listCppRunConfigs(rootPath) };
+			},
+
+			cppRunConfigSave: ({ config }) => {
+				return { configs: store.saveCppRunConfig(config) };
+			},
+
+			cppRunConfigDelete: ({ rootPath, id }) => {
+				return { configs: store.deleteCppRunConfig(rootPath, id) };
+			},
+
+			cppPrepareRunConfig: async ({ rootPath, config, preferredCompilerId }) => {
+				const effectiveCwd = config.cwd?.trim() || rootPath;
+				if (config.mode === "executable") {
+					const exe = config.executablePath?.trim() || null;
+					const exists = exe ? existsSync(exe) : false;
+					return {
+						buildResult: {
+							ok: exists,
+							exitCode: exists ? 0 : 1,
+							elapsedMs: 0,
+							output: exists
+								? `Ready to launch ${exe}`
+								: `Executable not found: ${exe ?? "(none configured)"}`,
+							diagnostics: [],
+							executables: exe ? [exe] : [],
+						},
+						executablePath: exists ? exe : null,
+						cwd: effectiveCwd,
+					};
+				}
+
+				const buildResult = await buildCppWorkspace(
+					rootPath,
+					config.buildConfig,
+					config.targetName?.trim() || undefined,
+					preferredCompilerId,
+				);
+				const grouped = groupCppDiagnosticsByFile(buildResult.diagnostics);
+				for (const [fp, diagnostics] of Object.entries(grouped)) {
+					try {
+						rpc.send.lspDiagnostics({ filePath: fp, diagnostics });
+					} catch {}
+				}
+				const executablePath = buildResult.ok
+					? resolveTargetExecutable(buildResult.executables, config.targetName)
+					: null;
+				return {
+					buildResult,
+					executablePath,
+					cwd: effectiveCwd,
+				};
 			},
 
 			cppFormat: ({ filePath, source, rootPath }) => {
@@ -742,8 +809,12 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return gitShowFileHead(rootPath, relPath);
 			},
 
-			dbgStart: ({ targetPath, breakpoints }) => {
-				return dbgManager.start(targetPath, breakpoints);
+			dbgStart: ({ targetPath, breakpoints, args, cwd, cppStandard }) => {
+				return dbgManager.start(targetPath, breakpoints, {
+					args,
+					cwd,
+					cppStandard,
+				});
 			},
 
 			dbgAction: ({ action }) => {
@@ -771,6 +842,21 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 
 			dbgAddBreakpoint: ({ filePath, line }) => {
 				dbgManager.setBreakpoint(filePath, line);
+				return { ok: true };
+			},
+
+			dbgRemoveBreakpoint: ({ filePath, line }) => {
+				dbgManager.removeBreakpoint(filePath, line);
+				return { ok: true };
+			},
+
+			dbgClearBreakpoints: () => {
+				dbgManager.clearBreakpoints();
+				return { ok: true };
+			},
+
+			dbgConsoleCmd: ({ command }) => {
+				dbgManager.sendConsoleCommand(command);
 				return { ok: true };
 			},
 
@@ -964,6 +1050,10 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 				return { ok: abortAiThreadRun(threadId) };
 			},
 
+			aiInlineComplete: async (params) => {
+				return generateInlineCompletion(store, params);
+			},
+
 			aiResolveApproval: ({ source, approvalId, approved }) => {
 				const ok =
 					source === "acp"
@@ -1111,6 +1201,131 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 					chats: listWorkspaceArchivedChats(root, providerId, false),
 				};
 			},
+
+			// v0.4.0 Studio Extensions RPCs
+			dbgSetCondition: ({ filePath, line, condition }) => {
+				return dbgManager.setBreakpointCondition(filePath, line, condition);
+			},
+			dbgGetThreads: async () => {
+				return { threads: await dbgManager.getThreads() };
+			},
+			dbgSelectThread: ({ threadId }) => {
+				return dbgManager.selectThread(threadId);
+			},
+			dbgReadMemory: ({ addressExpr, count }) => {
+				return dbgManager.readMemoryBytes(addressExpr, count);
+			},
+			dbgGetRegisters: async () => {
+				return { registers: await dbgManager.getRegisters() };
+			},
+			dbgDisassemble: async () => {
+				return { lines: await dbgManager.disassembleAroundPc() };
+			},
+			studioGitGhSnapshot: ({ rootPath }) => {
+				return getGitGhStudioSnapshot(rootPath || workspaceRoot || process.cwd());
+			},
+			studioGitGhAction: ({ rootPath, tool, args }) => {
+				return runGitOrGhAction(rootPath || workspaceRoot || process.cwd(), tool, args);
+			},
+			studioGhWatchStart: ({ rootPath, runId }) => {
+				return startGhRunWatch(rootPath || workspaceRoot || process.cwd(), runId, (ev) => {
+					try {
+						rpc.send.ghRunWatch(ev);
+					} catch {}
+				});
+			},
+			studioGhWatchStop: () => {
+				return { ok: stopGhRunWatch() };
+			},
+			studioTestsDiscover: ({ rootPath }) => {
+				return discoverWorkspaceTests(rootPath || workspaceRoot || process.cwd());
+			},
+			studioTestsRun: (params) => {
+				return runWorkspaceTests({
+					...params,
+					rootPath: params.rootPath || workspaceRoot || process.cwd(),
+				});
+			},
+			studioCmakeInspect: ({ rootPath }) => {
+				return inspectCmakeAndDependencies(rootPath || workspaceRoot || process.cwd());
+			},
+			studioCmakeGeneratePresets: ({ rootPath }) => {
+				return generateStarterCmakePresets(rootPath || workspaceRoot || process.cwd());
+			},
+			studioCmakeAction: (params) => {
+				return runCmakePresetOrPkgAction({
+					...params,
+					rootPath: params.rootPath || workspaceRoot || process.cwd(),
+				});
+			},
+			studioProfClangTrace: ({ filePath, cppStandard }) => {
+				return runClangTimeTrace(filePath, cppStandard);
+			},
+			studioProfNinjaLog: ({ rootPath }) => {
+				return analyzeNinjaBuildLog(rootPath || workspaceRoot || process.cwd());
+			},
+			studioProfMicroBench: (params) => {
+				return runMicroBenchmark({
+					...params,
+					cwd: params.cwd || workspaceRoot || process.cwd(),
+				});
+			},
+			studioApiList: ({ rootPath }) => {
+				return { requests: store.listApiRequests(rootPath || workspaceRoot || process.cwd()) };
+			},
+			studioApiSave: ({ request }) => {
+				return { requests: store.saveApiRequest(request) };
+			},
+			studioApiDelete: ({ rootPath, id }) => {
+				return { requests: store.deleteApiRequest(rootPath || workspaceRoot || process.cwd(), id) };
+			},
+			studioApiExecute: (params) => {
+				return executeApiHttpRequest(params);
+			},
+			studioDbList: ({ rootPath }) => {
+				return {
+					sources: discoverWorkspaceDatabases(
+						rootPath || workspaceRoot || process.cwd(),
+						store.dbPath,
+					),
+				};
+			},
+			studioDbSchema: ({ sourcePath }) => {
+				return { tables: inspectDbSchema(sourcePath) };
+			},
+			studioDbQuery: ({ sourcePath, sql }) => {
+				return executeDbQuery(sourcePath, sql);
+			},
+			studioBinList: ({ rootPath }) => {
+				return { files: discoverWorkspaceBinaries(rootPath || workspaceRoot || process.cwd()) };
+			},
+			studioBinInspect: ({ filePath, hexOffset, includeDisasm }) => {
+				return inspectBinaryFile(filePath, hexOffset, includeDisasm);
+			},
+			studioBlameFile: ({ filePath, rootPath }) => {
+				return getGitBlameForFile(filePath, rootPath || workspaceRoot || process.cwd());
+			},
+			studioTodoRadar: ({ rootPath }) => {
+				return { items: scanWorkspaceTodoRadar(rootPath || workspaceRoot || process.cwd()) };
+			},
+			studioFileMetrics: ({ source }) => {
+				return computeFileMetrics(source);
+			},
+			studioTasksList: ({ rootPath }) => {
+				return { tasks: discoverWorkspaceTasks(rootPath || workspaceRoot || process.cwd(), store) };
+			},
+			studioTaskSave: ({ rootPath, task }) => {
+				return { tasks: store.saveCustomTask(rootPath || workspaceRoot || process.cwd(), task) };
+			},
+			studioTaskDelete: ({ rootPath, id }) => {
+				return { tasks: store.deleteCustomTask(rootPath || workspaceRoot || process.cwd(), id) };
+			},
+			studioTaskRunCaptured: ({ command, cwd }) => {
+				return runWorkspaceTaskCaptured({
+					command,
+					cwd: cwd || workspaceRoot || process.cwd(),
+				});
+			},
 		},
 	},
 });
@@ -1179,6 +1394,7 @@ mainWindow = new BrowserWindow({
 
 mainWindow.on("close", () => {
 	clearInterval(ptyPumpInterval);
+	stopGhRunWatch();
 	for (const pt of pieceTables.values()) {
 		pt.destroy();
 	}

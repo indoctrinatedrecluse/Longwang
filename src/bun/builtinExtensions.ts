@@ -1039,4 +1039,348 @@ export const BUILTIN_EXTENSIONS: BuiltinExtensionTemplate[] = [
 			],
 		},
 	},
+
+	// =========================================================================
+	// v0.4.0 FUNCTIONAL UI-BASED STUDIO EXTENSIONS (10 FULL WORKBENCH STUDIOS)
+	// =========================================================================
+	{
+		id: "longwang.ui-git-gh-studio",
+		name: "Git & GitHub CLI (gh) Visual Studio",
+		hanzi: "東海雲帆",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Full Git branch/graph/stash/tag visualizer + live GitHub CLI (gh run watch, Actions workflow runs, PR review/merge, Issues, Releases).",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 110,
+		sourcePath: "builtin://ui-git-gh-studio",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-git-gh", "scm:git", "cli:gh"],
+		capabilities: ["ui:general", "git:graph", "gh:run-watch", "gh:pr-issues"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-git-gh",
+					title: "Git & gh Studio",
+					location: "sidebar",
+					mode: "both",
+					description: "Commit graph, branches, stashes & live gh run watch UI",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-git-gh",
+					title: "Studio: Open Git & GitHub CLI (gh) Studio",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-debug-watch-studio",
+		name: "Debugging & Variable Watch Studio Pro",
+		hanzi: "玄鏡窺微",
+		version: "0.4.0",
+		author: "Longwang C++ IDE",
+		description:
+			"Multi-thread GDB/MI inspector with conditional breakpoints, pinned auto-refresh watches, live memory hex reader, CPU registers, and $pc disassembly.",
+		kind: "builtin",
+		category: "ui-ide",
+		license: { tier: "pro", entitled: true, featureGate: "ide-cpp-gdb", licenseKeyHint: "LW-PRO-KILN" },
+		priority: 110,
+		sourcePath: "builtin://ui-debug-watch-studio",
+		activationEvents: ["onLanguage:cpp", "onLanguage:c"],
+		provides: ["ui-slot:sidebar-debug-studio", "debugger:cpp"],
+		capabilities: ["ui:cpp-ide", "gdb:threads", "gdb:memory-hex", "gdb:registers", "gdb:disasm"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-debug-studio",
+					title: "Debug & Watch Studio",
+					location: "sidebar",
+					mode: "both",
+					description: "Dedicated multi-pane GDB/MI memory, register, thread & watch studio",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-debug-watch",
+					title: "Studio: Open Debugging & Variable Watch Studio",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-test-explorer",
+		name: "CTest & Polyglot Test Explorer",
+		hanzi: "百鍊試劍",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Discovers and executes CTest, Bun Test, Cargo Rust tests, Go tests, and Pytest cases with per-test status, timing, failure output, and source jump.",
+		kind: "builtin",
+		category: "ui-ide",
+		license: { tier: "community", entitled: true },
+		priority: 105,
+		sourcePath: "builtin://ui-test-explorer",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-test-explorer", "runner:tests"],
+		capabilities: ["ui:general", "tests:ctest", "tests:bun", "tests:cargo", "tests:go", "tests:pytest"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-test-explorer",
+					title: "Test Explorer",
+					location: "sidebar",
+					mode: "both",
+					description: "CTest & Polyglot Test suite discovery and execution runner",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-test-explorer",
+					title: "Studio: Open CTest & Polyglot Test Explorer",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-cmake-presets",
+		name: "CMake Presets & C++ Dependency Studio",
+		hanzi: "百川匯流",
+		version: "0.4.0",
+		author: "Longwang C++ IDE",
+		description:
+			"Parses, runs, and generates CMakePresets.json using resolved compilers/Ninja, plus inspects find_package, FetchContent, vcpkg, and Conan packages.",
+		kind: "builtin",
+		category: "ui-ide",
+		license: { tier: "community", entitled: true },
+		priority: 105,
+		sourcePath: "builtin://ui-cmake-presets",
+		activationEvents: ["onLanguage:cpp", "onLanguage:cmake"],
+		provides: ["ui-slot:sidebar-cmake-presets", "build:cpp"],
+		capabilities: ["ui:cpp-ide", "cmake:presets", "pkg:vcpkg", "pkg:conan"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-cmake-presets",
+					title: "CMake & Deps",
+					location: "sidebar",
+					mode: "both",
+					description: "CMakePresets.json orchestrator & vcpkg/Conan package manager",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-cmake-presets",
+					title: "Studio: Open CMake Presets & C++ Packages",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-perf-profiler",
+		name: "Performance & Build Flame Profiler",
+		hanzi: "風火流光",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Runs Clang -ftime-trace build flamecharts, parses Ninja .ninja_log slow steps, and executes multi-iteration runtime micro-benchmarks with P95 stats.",
+		kind: "builtin",
+		category: "ui-ide",
+		license: { tier: "community", entitled: true },
+		priority: 105,
+		sourcePath: "builtin://ui-perf-profiler",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-perf-profiler", "profiler:cpp"],
+		capabilities: ["ui:cpp-ide", "clang:ftime-trace", "ninja:log", "bench:micro"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-perf-profiler",
+					title: "Perf & Flame Profiler",
+					location: "sidebar",
+					mode: "both",
+					description: "Clang -ftime-trace, Ninja build timeline & micro-benchmarking",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-perf-profiler",
+					title: "Studio: Open Performance & Flamegraph Profiler",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-api-client",
+		name: "REST / WebSocket API Scratchpad",
+		hanzi: "鴻雁傳書",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Built-in HTTP REST client (GET/POST/PUT/PATCH/DELETE), SQLite-persisted workspace request collections, latency/header inspection, and live WebSocket tester.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-api-client",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-api-client", "net:http"],
+		capabilities: ["ui:general", "http:rest", "http:websocket"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-api-client",
+					title: "REST / WS Client",
+					location: "sidebar",
+					mode: "both",
+					description: "HTTP request builder, collections & live WebSocket console",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-api-client",
+					title: "Studio: Open REST & WebSocket API Client",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-db-browser",
+		name: "SQLite / CSV / DuckDB Data Studio",
+		hanzi: "洛書數海",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Discovers workspace SQLite databases & CSV/TSV files, inspects table schemas/indexes, executes SQL queries via bun:sqlite (or DuckDB), and exports CSV/JSON.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-db-browser",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-db-browser", "storage:sqlite"],
+		capabilities: ["ui:general", "db:sqlite", "db:csv", "db:duckdb"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-db-browser",
+					title: "DB & Table Studio",
+					location: "sidebar",
+					mode: "both",
+					description: "Interactive SQLite/CSV schema explorer & SQL query grid",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-db-browser",
+					title: "Studio: Open SQLite & Data Table Browser",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-binary-pe-inspector",
+		name: "PE / ELF Binary & Hex Inspector",
+		hanzi: "金石剖微",
+		version: "0.4.0",
+		author: "Longwang C++ IDE",
+		description:
+			"Parses Windows PE32/PE32+ sections, imports/exports, entry RVA, runs objdump/c++filt disassembly using detected toolchains, and pages raw hex/ASCII.",
+		kind: "builtin",
+		category: "ui-ide",
+		license: { tier: "community", entitled: true },
+		priority: 105,
+		sourcePath: "builtin://ui-binary-pe-inspector",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-binary-inspector", "binary:pe-elf"],
+		capabilities: ["ui:cpp-ide", "pe:parser", "objdump", "hex-viewer"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-binary-inspector",
+					title: "Binary Inspector",
+					location: "sidebar",
+					mode: "both",
+					description: "PE/COFF header, import/export, objdump & hex/ASCII studio",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-binary-inspector",
+					title: "Studio: Open PE / ELF Binary & Hex Inspector",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-code-lens",
+		name: "Git Blame, Complexity & TODO Radar",
+		hanzi: "照妖玄鑑",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Line-by-line git blame attribution with author heat summary, whole-workspace TODO/FIXME/HACK/BUG radar scanner, and active file complexity metrics.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 100,
+		sourcePath: "builtin://ui-code-lens",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-code-lens", "outline:cpp"],
+		capabilities: ["ui:general", "git:blame", "radar:todo", "metrics:complexity"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-code-lens",
+					title: "Blame & TODO Radar",
+					location: "sidebar",
+					mode: "both",
+					description: "Git blame per line, workspace marker radar & complexity lens",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-code-lens",
+					title: "Studio: Open Git Blame & TODO Radar",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-task-runner",
+		name: "Task Runner & Build Script Matrix",
+		hanzi: "天工列陣",
+		version: "0.4.0",
+		author: "Longwang Studios",
+		description:
+			"Auto-discovers package.json scripts, .vscode/tasks.json, PowerShell scripts, CMake targets, Cargo/Go/Makefiles, plus custom SQLite task pipelines runnable in ConPTY.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "community", entitled: true },
+		priority: 105,
+		sourcePath: "builtin://ui-task-runner",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-task-runner", "ui-slot:polyglot-runner-tasks", "runner:go"],
+		capabilities: ["ui:general", "tasks:matrix", "conpty:launch"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-task-runner",
+					title: "Task Matrix",
+					location: "sidebar",
+					mode: "both",
+					description: "Workspace script & custom build task launcher matrix",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-task-runner",
+					title: "Studio: Open Task Runner & Build Matrix",
+				},
+			],
+		},
+	},
 ];
