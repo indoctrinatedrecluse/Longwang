@@ -1,6 +1,6 @@
 {
 	"name": "longwang",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"type": "module",
 	"description": "Longwang — C++23 Piece Table + Wren + ConPTY + Electrobun + SolidJS + CodeMirror 6 + Loro CRDT Code Editor",
 	"scripts": {

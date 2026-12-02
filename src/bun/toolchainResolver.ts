@@ -44,6 +44,16 @@ const COMMON_TOOL_DIRS = [
 	join(USER_HOME, ".cargo\\bin"),
 	join(USER_HOME, "go\\bin"),
 	join(LOCAL_APP, "Python\\bin"),
+	"C:\\Program Files\\zig",
+	join(USER_HOME, "scoop\\shims"),
+	"C:\\tools\\dart-sdk\\bin",
+	"C:\\src\\flutter\\bin",
+	"C:\\ghcup\\bin",
+	"C:\\Program Files\\Julia\\bin",
+	"C:\\Program Files\\R\\bin",
+	"C:\\Strawberry\\perl\\bin",
+	"C:\\Program Files\\NASM",
+	"C:\\Program Files (x86)\\NSIS",
 ];
 
 function findVsInstallPaths(): string[] {
@@ -407,6 +417,31 @@ export function resolveToolchains(
 	registerTool("elixir", "elixir", "Elixir", ["elixir.bat", "elixir.exe", "elixir"]);
 	registerTool("elixir", "mix", "Mix (Elixir)", ["mix.bat", "mix"]);
 	registerTool("lua", "lua", "Lua / LuaJIT", ["luajit.exe", "lua.exe", "lua54.exe", "lua"], ["-v"]);
+	// v0.5.0 Expanded Polyglot Toolchains
+	registerTool("zig", "zig", "Zig Compiler", ["zig.exe", "zig"], ["version"]);
+	registerTool("swift", "swift", "Swift Toolchain", ["swift.exe", "swift"], ["--version"]);
+	registerTool("dart", "dart", "Dart SDK", ["dart.exe", "dart.bat", "dart"], ["--version"]);
+	registerTool("scala", "scala", "Scala CLI / Runtime", ["scala.bat", "scala.exe", "scala"], ["--version"]);
+	registerTool("scala", "scalac", "Scala Compiler (scalac)", ["scalac.bat", "scalac.exe", "scalac"], ["-version"]);
+	registerTool("julia", "julia", "Julia Runtime", ["julia.exe", "julia"], ["--version"]);
+	registerTool("r", "rscript", "Rscript", ["Rscript.exe", "Rscript"], ["--version"]);
+	registerTool("haskell", "runghc", "Haskell (runghc)", ["runghc.exe", "runghc"], ["--version"]);
+	registerTool("haskell", "ghc", "GHC (Haskell)", ["ghc.exe", "ghc"], ["--version"]);
+	registerTool("ocaml", "ocaml", "OCaml", ["ocaml.exe", "ocaml"], ["-version"]);
+	registerTool("erlang", "erl", "Erlang VM", ["erl.exe", "erl"], ["-version"]);
+	registerTool("erlang", "erlc", "Erlang Compiler", ["erlc.exe", "erlc"], ["-v"]);
+	registerTool("clojure", "clojure", "Clojure CLI", ["clojure.exe", "clj.exe", "clojure", "clj"], ["--version"]);
+	registerTool("d", "dmd", "DMD (D Compiler)", ["dmd.exe", "dmd"], ["--version"]);
+	registerTool("d", "rdmd", "RDMD (D Runner)", ["rdmd.exe", "rdmd"], ["--help"]);
+	registerTool("fortran", "gfortran", "GNU Fortran", ["gfortran.exe", "gfortran"], ["--version"]);
+	registerTool("perl", "perl", "Perl Interpreter", ["perl.exe", "perl"], ["-v"]);
+	registerTool("verilog", "iverilog", "Icarus Verilog", ["iverilog.exe", "iverilog"], ["-V"]);
+	registerTool("verilog", "vvp", "Icarus Verilog Sim (vvp)", ["vvp.exe", "vvp"], ["-V"]);
+	registerTool("vhdl", "ghdl", "GHDL (VHDL)", ["ghdl.exe", "ghdl"], ["--version"]);
+	registerTool("asm", "nasm", "NASM Assembler", ["nasm.exe", "nasm"], ["-v"]);
+	registerTool("protobuf", "protoc", "Protoc Compiler", ["protoc.exe", "protoc"], ["--version"]);
+	registerTool("stex", "pdflatex", "pdfLaTeX", ["pdflatex.exe", "pdflatex"], ["--version"]);
+	registerTool("nsis", "makensis", "NSIS Compiler", ["makensis.exe", "makensis"], ["/VERSION"]);
 
 	const activeCompilerId =
 		preferredCompilerId && compilers.some((c) => c.id === preferredCompilerId)

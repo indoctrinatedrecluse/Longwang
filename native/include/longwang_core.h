@@ -77,6 +77,14 @@ LW_API void lw_pty_destroy(void* handle);
 LW_API const char* lw_dpapi_protect(const char* plaintext_utf8, size_t len);
 LW_API const char* lw_dpapi_unprotect(const char* base64_cipher_utf8);
 
+// ---------------------------------------------------------------------------
+// Win32 Registry & Hardware Fingerprint Helpers (Persistent Across Updates)
+// ---------------------------------------------------------------------------
+LW_API const char* lw_reg_get_string(const char* subkey_utf8, const char* value_name_utf8);
+LW_API int lw_reg_set_string(const char* subkey_utf8, const char* value_name_utf8, const char* value_utf8);
+LW_API int lw_reg_delete_value(const char* subkey_utf8, const char* value_name_utf8);
+LW_API const char* lw_get_machine_guid(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -10,9 +10,14 @@ import {
 	evalWren,
 	getCoreVersion,
 	getCppOutline,
+	getMachineGuid,
 	listWorkspaceFiles,
+	regDeleteValue,
+	regGetString,
+	regSetString,
 	searchWorkspace,
 } from "../src/bun/nativeCore";
+import { LicenseManager, readRepositoryLicenseText } from "../src/bun/licenseManager";
 import { ThinkTagSplitter } from "../src/bun/aiChatEngine";
 import {
 	AI_PROVIDER_CATALOG,
@@ -73,7 +78,8 @@ import { getCppCompletions, getCppHoverMarkdown } from "../src/bun/cppLanguageIn
 import { ExtensionManager } from "../src/bun/extensionManager";
 import { resolveExtensions } from "../src/bun/extensionResolver";
 import { getGitRepoSummary } from "../src/bun/gitClient";
-import { compileCppExplorer, runPolyglotFile } from "../src/bun/polyglotRunner";
+import { compileCppExplorer, executeBrainfuck, runPolyglotFile, validateXmlWellFormedness } from "../src/bun/polyglotRunner";
+import { resolveLanguage } from "../src/mainview/lib/cmLanguage";
 import { SqliteStore } from "../src/bun/sqliteStore";
 import { ThemeManager } from "../src/bun/themeManager";
 import { resolveToolchains } from "../src/bun/toolchainResolver";
@@ -434,7 +440,7 @@ describe("Longwang Modular Language Packs, License Gating & IDE Engines", () => 
 		let store: SqliteStore | null = null;
 		try {
 			store = new SqliteStore(dbDir);
-			const mgr = new ExtensionManager(store, extDir);
+			const mgr = new ExtensionManager(store, extDir, "user");
 			const initial = mgr.scanAll(resolve(process.cwd()));
 			const langIds = initial.resolution.resolvedLanguages.map((l) => l.id);
 			for (const reqLang of [
@@ -833,7 +839,7 @@ describe("v0.4.0 Functional UI Studio Extensions & Engines", () => {
 		let store: SqliteStore | null = null;
 		try {
 			store = new SqliteStore(dbDir);
-			const mgr = new ExtensionManager(store, extDir);
+			const mgr = new ExtensionManager(store, extDir, "user");
 			const res = mgr.scanAll(resolve(process.cwd()));
 			const slotIds = new Set(res.resolution.resolvedUiSlots.map((s) => s.id));
 			for (const expectedSlot of [
@@ -969,7 +975,7 @@ describe("10 Additional Polyglot Studios & 5 C++ IDE Features (v0.4.0)", () => {
 		let store: SqliteStore | null = null;
 		try {
 			store = new SqliteStore(dbDir);
-			const mgr = new ExtensionManager(store, extDir);
+			const mgr = new ExtensionManager(store, extDir, "user");
 			const res = mgr.scanAll(resolve(process.cwd()));
 			const slots = new Set(res.resolution.resolvedUiSlots.map((s) => s.id));
 			for (const s of [
@@ -1064,4 +1070,224 @@ struct DragonPacket {
 		expect(probe.ok).toBe(true);
 		expect((probe.featureProbes?.length ?? 0) >= 4).toBe(true);
 	}, 25_000);
+});
+
+describe("Longwang v0.5.0 Sovereign Licensing, Trial Gating & 24+ Languages", () => {
+	test("persists DPAPI-encrypted 60-day trial & paid licenses in Win32 Registry, enforces ADM/DEV/USER rules, and supports reveal/remove", async () => {
+		const testSubkey = `Software\\Longwang\\TestLic_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+		try {
+			expect(getMachineGuid().length).toBeGreaterThan(5);
+
+			const requests: Array<{ url: string; body: any }> = [];
+			const mockFetch = async (input: string | URL | Request, init?: RequestInit) => {
+				const url = String(input);
+				const body = init?.body ? JSON.parse(String(init.body)) : {};
+				requests.push({ url, body });
+
+				if (url.endsWith("/api/v1/license/activate")) {
+					if (String(body.license_key).startsWith("USER-") && body.password !== "secret-pass") {
+						return new Response(JSON.stringify({ error: "invalid password credentials" }), { status: 401 });
+					}
+					return new Response(
+						JSON.stringify({
+							success: true,
+							status: "active",
+							message: "machine activated successfully",
+							expires_at: null,
+						}),
+						{ status: 200 },
+					);
+				}
+				if (url.endsWith("/api/v1/license/validate")) {
+					const isAdm = String(body.license_key).startsWith("ADM-");
+					return new Response(
+						JSON.stringify({
+							valid: true,
+							status: "active",
+							product_id: "longwang",
+							license_key: body.license_key,
+							username: isAdm ? "abhishek_admin" : body.username,
+							prefix: isAdm ? "ADM" : String(body.license_key).split("-")[0],
+							message: "license is valid",
+						}),
+						{ status: 200 },
+					);
+				}
+				if (url.endsWith("/api/v1/license/deactivate")) {
+					return new Response(
+						JSON.stringify({ success: true, message: "machine deactivated successfully" }),
+						{ status: 200 },
+					);
+				}
+				return new Response("{}", { status: 404 });
+			};
+
+			const lm = new LicenseManager({ regSubkey: testSubkey, fetchFn: mockFetch });
+			const initial = lm.getSnapshot();
+			expect(initial.mode).toBe("trial");
+			expect(initial.isPaid).toBe(false);
+			expect(initial.trialDaysRemaining).toBe(60);
+			expect(initial.licenseText).toContain("abmitra1999@gmail.com");
+			expect(readRepositoryLicenseText()).toContain("Abhishek Mitra");
+
+			// USER license requires username & password
+			const missingPwd = await lm.activateLicense({
+				licenseKey: "USER-1111-2222-3333",
+				username: "jane_doe",
+			});
+			expect(missingPwd.ok).toBe(false);
+
+			const wrongPwd = await lm.activateLicense({
+				licenseKey: "USER-1111-2222-3333",
+				username: "jane_doe",
+				password: "wrong",
+			});
+			expect(wrongPwd.ok).toBe(false);
+
+			const okUser = await lm.activateLicense({
+				licenseKey: "USER-1111-2222-3333",
+				username: "jane_doe",
+				password: "secret-pass",
+			});
+			expect(okUser.ok).toBe(true);
+			expect(okUser.snapshot.mode).toBe("user");
+			expect(okUser.snapshot.isPaid).toBe(true);
+			expect(okUser.snapshot.maskedKey).toBe("USER-••••-••••-3333");
+			expect(lm.revealLicenseKey()).toEqual({ ok: true, licenseKey: "USER-1111-2222-3333" });
+
+			// Encrypted in registry (plaintext key never written raw)
+			const rawPaidReg = regGetString(testSubkey, "PaidStateEnc");
+			expect(rawPaidReg.startsWith("dpapi:")).toBe(true);
+			expect(rawPaidReg).not.toContain("USER-1111-2222-3333");
+
+			// DEV activation works with credentials + HWID
+			const okDev = await lm.activateLicense({
+				licenseKey: "DEV-AAAA-BBBB-CCCC",
+				username: "dev_forge",
+				password: "dev-password",
+			});
+			expect(okDev.ok).toBe(true);
+			expect(okDev.snapshot.mode).toBe("dev");
+
+			// ADM activation skips password verification and populates server-assigned username
+			const okAdm = await lm.activateLicense({
+				licenseKey: "ADM-9999-8888-7777",
+			});
+			expect(okAdm.ok).toBe(true);
+			expect(okAdm.snapshot.mode).toBe("admin");
+			expect(okAdm.snapshot.username).toBe("abhishek_admin");
+			expect(requests.every((r) => !r.url.endsWith("/activate") || r.body.hwid === lm.getHwid())).toBe(true);
+
+			// Removing license calls /deactivate and cleanly reverts to Trial preserving TrialStateEnc
+			const removed = await lm.removeLicense();
+			expect(removed.ok).toBe(true);
+			expect(removed.snapshot.mode).toBe("trial");
+			expect(removed.snapshot.isPaid).toBe(false);
+			expect(removed.snapshot.trialDaysRemaining).toBe(60);
+		} finally {
+			regDeleteValue(testSubkey, "TrialStateEnc");
+			regDeleteValue(testSubkey, "PaidStateEnc");
+		}
+	});
+
+	test("gates UI studios in Trial mode while keeping all 25+ languages, syntax, snippets & terminal unlocked", () => {
+		const dir = mkdtempSync(join(tmpdir(), "longwang-v05-gate-"));
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dir);
+			const mgr = new ExtensionManager(store, join(dir, "exts"), "trial");
+			const trial = mgr.scanAll(resolve(process.cwd()));
+
+			// Paid UI studios MUST be locked in Trial
+			const trialSlots = new Set(trial.resolution.resolvedUiSlots.map((s) => s.id));
+			expect(trialSlots.has("sidebar-git-gh")).toBe(false);
+			expect(trialSlots.has("sidebar-ai")).toBe(false);
+			expect(trialSlots.has("editor-minimap")).toBe(false);
+			expect(trialSlots.has("cpp-debugger")).toBe(false);
+			expect(trialSlots.has("sidebar-bookmarks")).toBe(false);
+
+			// Terminal & Polyglot runner + ALL languages & snippets MUST stay unlocked in Trial
+			expect(trial.resolution.resolvedCapabilities["terminal:conpty"]).toBe(
+				"longwang.four-seas-conpty",
+			);
+			expect(trialSlots.has("polyglot-runner")).toBe(true);
+			const langIds = new Set(trial.resolution.resolvedLanguages.map((l) => l.id));
+			for (const newLang of [
+				"zig",
+				"swift",
+				"dart",
+				"scala",
+				"julia",
+				"r",
+				"haskell",
+				"ocaml",
+				"erlang",
+				"clojure",
+				"d",
+				"fortran",
+				"perl",
+				"verilog",
+				"vhdl",
+				"asm",
+				"wast",
+				"xml",
+				"dockerfile",
+				"protobuf",
+				"stex",
+				"nsis",
+				"brainfuck",
+			]) {
+				expect(langIds.has(newLang)).toBe(true);
+			}
+			expect(
+				trial.resolution.resolvedSnippets.some((s) => s.label === "cpp23-expected"),
+			).toBe(true);
+			expect(
+				trial.resolution.resolvedSnippets.some((s) => s.label === "zig-main"),
+			).toBe(true);
+
+			// Live upgrade to Paid (without rescan/reload) immediately unlocks all UI Studios!
+			const upgraded = mgr.setGlobalLicenseMode("admin");
+			const paidSlots = new Set(upgraded.resolution.resolvedUiSlots.map((s) => s.id));
+			expect(paidSlots.has("sidebar-git-gh")).toBe(true);
+			expect(paidSlots.has("sidebar-ai")).toBe(true);
+			expect(paidSlots.has("editor-minimap")).toBe(true);
+			expect(paidSlots.has("cpp-debugger")).toBe(true);
+			expect(paidSlots.has("sidebar-bookmarks")).toBe(true);
+
+			// Downgrade back to Trial immediately re-locks studios without breaking languages
+			const downgraded = mgr.setGlobalLicenseMode("trial");
+			expect(
+				downgraded.resolution.resolvedUiSlots.some((s) => s.id === "sidebar-ai"),
+			).toBe(false);
+			expect(downgraded.resolution.resolvedGrammars["zig"]?.grammarId).toBe("zig");
+			expect(resolveLanguage("Dockerfile", downgraded.resolution.resolvedGrammars).languageId).toBe("dockerfile");
+			expect(resolveLanguage("script.bf", downgraded.resolution.resolvedGrammars).languageId).toBe("brainfuck");
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
+
+	test("executes Brainfuck VM, validates XML well-formedness, and extracts v0.5.0 CHANGELOG cleanly", () => {
+		// Prints "OK" in ASCII (79='O', 75='K')
+		const bf = executeBrainfuck(
+			"++++++++++[>++++++++<-]>-.----.",
+		);
+		expect(bf.ok).toBe(true);
+		expect(bf.output).toBe("OK");
+
+		const xmlGood = validateXmlWellFormedness(`<dragon><scale id="1"/></dragon>`);
+		expect(xmlGood.ok).toBe(true);
+		const xmlBad = validateXmlWellFormedness(`<dragon><scale></dragon>`);
+		expect(xmlBad.ok).toBe(false);
+
+		const changelog = readFileSync(resolve(process.cwd(), "CHANGELOG.md"), "utf8");
+		const v5Notes = extractChangelogForVersion(changelog, "0.5.0");
+		expect(v5Notes).toContain("Sovereign Licensing");
+		expect(v5Notes).toContain("24+ New Programming");
+		expect(v5Notes).not.toContain("Unified C++ Run Configurations");
+	});
 });

@@ -24,6 +24,8 @@ export interface ExtensionsPanelProps {
 	logs: ExtensionLogEntry[];
 	userExtDir: string;
 	resolution: ExtensionResolutionSummary;
+	isPaidLicensed?: boolean;
+	onOpenLicenseModal?: () => void;
 	onToggle: (id: string, enabled: boolean) => Promise<void>;
 	onSetStrategy: (strategy: ConflictResolutionStrategy) => Promise<void>;
 	onPinConflictWinner: (conflictKey: string, winnerId: string | null) => Promise<void>;
@@ -118,6 +120,20 @@ export default function ExtensionsPanel(props: ExtensionsPanelProps) {
 							<Scale class="w-3 h-3" />
 							Conflict Engine
 						</span>
+						<Show when={props.onOpenLicenseModal}>
+							<button
+								type="button"
+								onClick={props.onOpenLicenseModal}
+								class={`px-2 py-0.5 text-[10px] rounded border font-semibold ${
+									props.isPaidLicensed
+										? "border-[var(--lw-jade)]/45 text-[var(--lw-jade)]"
+										: "border-[var(--lw-amber)] bg-[var(--lw-amber)]/15 text-[var(--lw-amber)]"
+								}`}
+								title="Manage Longwang License & Paid Extension Gate"
+							>
+								{props.isPaidLicensed ? "Paid Active" : "Trial Mode · Unlock Studios"}
+							</button>
+						</Show>
 						<select
 							aria-label="Extension conflict resolution strategy"
 							value={props.resolution.strategy}

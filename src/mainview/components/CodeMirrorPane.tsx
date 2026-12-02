@@ -73,6 +73,7 @@ export interface CodeMirrorPaneProps {
 	extensions: LongwangExtensionRecord[];
 	resolvedSnippets?: ResolvedSnippetEntry[];
 	resolvedGrammars?: Record<string, ResolvedGrammarBinding>;
+	languageOverride?: string | null;
 	minimapEnabled?: boolean;
 	breakpoints?: number[];
 	debugLine?: number | null;
@@ -129,7 +130,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		if (docText.trim().length < 3) return;
 		const reqSeq = ++inlineSeq;
 		const reqPath = props.filePath;
-		const langId = resolveLanguage(reqPath, props.resolvedGrammars ?? {}).languageId;
+		const langId = resolveLanguage(reqPath, props.resolvedGrammars ?? {}, props.languageOverride).languageId;
 		const prefix = docText.slice(Math.max(0, pos - 2400), pos);
 		const suffix = docText.slice(pos, Math.min(docText.length, pos + 800));
 		const suggestion = await props.onRequestInlineCompletion({
@@ -207,7 +208,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		const isIncludeCtx = /#include\s*[<"][^>"]*$/.test(linePrefix);
 		if (!word && !isIncludeCtx && !context.explicit) return null;
 
-		const lang = resolveLanguage(props.filePath, props.resolvedGrammars).languageId;
+		const lang = resolveLanguage(props.filePath, props.resolvedGrammars, props.languageOverride).languageId;
 		const [{ items }, snippets] = await Promise.all([
 			hostRpc.lspCompletion({
 				languageId: lang,
@@ -234,7 +235,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	};
 
 	const lspHover = hoverTooltip(async (editorView, pos) => {
-		const lang = resolveLanguage(props.filePath, props.resolvedGrammars).languageId;
+		const lang = resolveLanguage(props.filePath, props.resolvedGrammars, props.languageOverride).languageId;
 		const lineInfo = editorView.state.doc.lineAt(pos);
 		const { markdown: md } = await hostRpc.lspHover({
 			languageId: lang,
@@ -478,13 +479,14 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	createEffect(() => {
 		const grammars = props.resolvedGrammars;
 		const fp = props.filePath;
+		const overrideLang = props.languageOverride ?? null;
 		const settled = syntaxSettled();
 		if (!view) return;
-		if (!settled || !grammars || Object.keys(grammars).length === 0) {
+		if (!settled || (!overrideLang && (!grammars || Object.keys(grammars).length === 0))) {
 			view.dispatch({ effects: languageCompartment.reconfigure([]) });
 			return;
 		}
-		const resolved = resolveLanguage(fp, grammars);
+		const resolved = resolveLanguage(fp, grammars, overrideLang);
 		view.dispatch({
 			effects: languageCompartment.reconfigure(resolved.extension),
 		});

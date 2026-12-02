@@ -638,3 +638,71 @@ dialog[open] {
 .lw-resizer-h.is-dragging {
   background: color-mix(in srgb, var(--lw-jade) 48%, transparent);
 }
+
+/* =========================================================================
+   Longwang Sovereign License Badges (Trial -> User -> Dev -> Admin)
+   ========================================================================= */
+
+@keyframes lw-badge-sheen {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.lw-badge-trial {
+  background: color-mix(in srgb, var(--lw-bg-void) 86%, var(--lw-muted) 14%);
+  border: 1px solid color-mix(in srgb, var(--lw-border) 85%, transparent);
+  color: var(--lw-muted);
+}
+
+.lw-badge-user {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--lw-jade) 18%, var(--lw-bg-void)),
+    color-mix(in srgb, var(--lw-jade) 8%, var(--lw-bg-panel))
+  );
+  border: 1px solid color-mix(in srgb, var(--lw-jade) 55%, transparent);
+  color: var(--lw-jade);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--lw-jade) 22%, transparent);
+}
+
+.lw-badge-dev {
+  background: linear-gradient(
+    125deg,
+    color-mix(in srgb, var(--lw-amber) 22%, var(--lw-bg-void)),
+    color-mix(in srgb, var(--lw-jade) 18%, var(--lw-bg-panel)),
+    color-mix(in srgb, var(--lw-amber) 22%, var(--lw-bg-void))
+  );
+  background-size: 200% 200%;
+  animation: lw-badge-sheen 7s ease infinite;
+  border: 1px solid color-mix(in srgb, var(--lw-amber) 68%, var(--lw-jade));
+  color: var(--lw-amber);
+  box-shadow:
+    0 0 14px color-mix(in srgb, var(--lw-amber) 28%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.lw-badge-admin {
+  position: relative;
+  background: linear-gradient(
+    125deg,
+    rgba(245, 158, 11, 0.30),
+    rgba(225, 29, 72, 0.24),
+    rgba(251, 191, 36, 0.32),
+    rgba(45, 212, 191, 0.20)
+  );
+  background-size: 240% 240%;
+  animation: lw-badge-sheen 4.5s ease infinite;
+  border: 1px solid rgba(251, 191, 36, 0.88);
+  color: #fde68a;
+  box-shadow:
+    0 0 18px rgba(245, 158, 11, 0.42),
+    0 0 6px rgba(225, 29, 72, 0.35),
+    inset 0 1px 0 rgba(255, 243, 199, 0.35);
+}

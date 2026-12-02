@@ -446,6 +446,209 @@ export async function runPolyglotFile(
 		};
 	}
 
+	if (languageId === "brainfuck") {
+		const code = readFileSync(filePath, "utf8");
+		const res = executeBrainfuck(code);
+		return {
+			ok: res.ok,
+			languageId,
+			toolUsed: "Longwang Brainfuck VM",
+			commandLine: `brainfuck-vm "${basename(filePath)}"`,
+			exitCode: res.ok ? 0 : 1,
+			elapsedMs: Math.round(performance.now() - t0),
+			stdout: res.output,
+			stderr: res.error ?? "",
+		};
+	}
+
+	if (languageId === "xml") {
+		const src = readFileSync(filePath, "utf8");
+		const check = validateXmlWellFormedness(src);
+		return {
+			ok: check.ok,
+			languageId,
+			toolUsed: "Longwang XML Validator",
+			commandLine: `xml-check "${basename(filePath)}"`,
+			exitCode: check.ok ? 0 : 1,
+			elapsedMs: Math.round(performance.now() - t0),
+			stdout: check.ok ? check.summary : "",
+			stderr: check.ok ? "" : check.summary,
+		};
+	}
+
+	const simpleToolRunners: Record<
+		string,
+		{ toolIds: string[]; makeArgs: (exe: string, fp: string) => string[]; missingMsg: string }
+	> = {
+		zig: {
+			toolIds: ["zig"],
+			makeArgs: (exe, fp) => [exe, "run", fp],
+			missingMsg: "Zig compiler (zig) not found.",
+		},
+		swift: {
+			toolIds: ["swift"],
+			makeArgs: (exe, fp) => [exe, fp],
+			missingMsg: "Swift toolchain (swift) not found.",
+		},
+		dart: {
+			toolIds: ["dart"],
+			makeArgs: (exe, fp) => [exe, "run", fp],
+			missingMsg: "Dart SDK (dart) not found.",
+		},
+		scala: {
+			toolIds: ["scala"],
+			makeArgs: (exe, fp) => [exe, fp],
+			missingMsg: "Scala CLI/runtime (scala) not found.",
+		},
+		julia: {
+			toolIds: ["julia"],
+			makeArgs: (exe, fp) => [exe, fp],
+			missingMsg: "Julia runtime (julia) not found.",
+		},
+		r: {
+			toolIds: ["rscript"],
+			makeArgs: (exe, fp) => [exe, fp],
+			missingMsg: "R interpreter (Rscript) not found.",
+		},
+		haskell: {
+			toolIds: ["runghc"],
+			makeArgs: (exe, fp) => [exe, fp],
+			missingMsg: "Haskell runner (runghc / ghc) not found.",
+		},
+		ocaml: {
+			toolIds: ["ocaml"],
+			makeArgs: (exe, fp) => [exe, fp],
+			missingMsg: "OCaml interpreter (ocaml) not found.",
+		},
+		clojure: {
+			toolIds: ["clojure"],
+			makeArgs: (exe, fp) => [exe, "-M", fp],
+			missingMsg: "Clojure CLI (clojure / clj) not found.",
+		},
+		d: {
+			toolIds: ["rdmd", "dmd"],
+			makeArgs: (exe, fp) => (exe.toLowerCase().includes("rdmd") ? [exe, fp] : [exe, "-run", fp]),
+			missingMsg: "D compiler (rdmd / dmd) not found.",
+		},
+		perl: {
+			toolIds: ["perl"],
+			makeArgs: (exe, fp) => [exe, fp],
+			missingMsg: "Perl interpreter (perl) not found.",
+		},
+	};
+
+	const mapped = simpleToolRunners[languageId];
+	if (mapped) {
+		const tool = mapped.toolIds.map((id) => findTool(id)).find(Boolean);
+		if (!tool) {
+			return {
+				ok: false,
+				languageId,
+				toolUsed: mapped.toolIds[0],
+				commandLine: "",
+				exitCode: 1,
+				elapsedMs: Math.round(performance.now() - t0),
+				stdout: "",
+				stderr: mapped.missingMsg,
+			};
+		}
+		const args = mapped.makeArgs(tool.executablePath, filePath);
+		const res = runProc(args, fileDir);
+		return {
+			ok: res.exitCode === 0,
+			languageId,
+			toolUsed: tool.name,
+			commandLine: args.map((a) => (a.includes(" ") ? `"${a}"` : a)).join(" "),
+			exitCode: res.exitCode,
+			elapsedMs: Math.round(performance.now() - t0),
+			stdout: res.stdout,
+			stderr: res.stderr,
+		};
+	}
+
+	if (languageId === "fortran") {
+		const gf = findTool("gfortran");
+		if (!gf) {
+			return {
+				ok: false,
+				languageId,
+				toolUsed: "gfortran",
+				commandLine: "",
+				exitCode: 1,
+				elapsedMs: 0,
+				stdout: "",
+				stderr: "GNU Fortran (gfortran) not found.",
+			};
+		}
+		const outExe = join(scratchDir, `${stem}_f90.exe`);
+		const comp = runProc([gf.executablePath, filePath, "-o", outExe], fileDir);
+		if (comp.exitCode !== 0) {
+			return {
+				ok: false,
+				languageId,
+				toolUsed: gf.name,
+				commandLine: `"${gf.executablePath}" "${filePath}" -o "${outExe}"`,
+				exitCode: comp.exitCode,
+				elapsedMs: Math.round(performance.now() - t0),
+				stdout: comp.stdout,
+				stderr: comp.stderr,
+			};
+		}
+		const run = runProc([outExe], fileDir);
+		return {
+			ok: run.exitCode === 0,
+			languageId,
+			toolUsed: gf.name,
+			commandLine: `"${outExe}"`,
+			exitCode: run.exitCode,
+			elapsedMs: Math.round(performance.now() - t0),
+			stdout: run.stdout,
+			stderr: run.stderr,
+		};
+	}
+
+	if (languageId === "verilog") {
+		const iv = findTool("iverilog");
+		const vvp = findTool("vvp");
+		if (!iv || !vvp) {
+			return {
+				ok: false,
+				languageId,
+				toolUsed: "iverilog",
+				commandLine: "",
+				exitCode: 1,
+				elapsedMs: 0,
+				stdout: "",
+				stderr: "Icarus Verilog (iverilog / vvp) not found.",
+			};
+		}
+		const vvpOut = join(scratchDir, `${stem}.vvp`);
+		const comp = runProc([iv.executablePath, "-g2012", "-o", vvpOut, filePath], fileDir);
+		if (comp.exitCode !== 0) {
+			return {
+				ok: false,
+				languageId,
+				toolUsed: iv.name,
+				commandLine: `"${iv.executablePath}" -g2012 -o "${vvpOut}" "${filePath}"`,
+				exitCode: comp.exitCode,
+				elapsedMs: Math.round(performance.now() - t0),
+				stdout: comp.stdout,
+				stderr: comp.stderr,
+			};
+		}
+		const sim = runProc([vvp.executablePath, vvpOut], fileDir);
+		return {
+			ok: sim.exitCode === 0,
+			languageId,
+			toolUsed: `${iv.name} + vvp`,
+			commandLine: `"${vvp.executablePath}" "${vvpOut}"`,
+			exitCode: sim.exitCode,
+			elapsedMs: Math.round(performance.now() - t0),
+			stdout: sim.stdout,
+			stderr: sim.stderr,
+		};
+	}
+
 	return {
 		ok: false,
 		languageId,
@@ -456,6 +659,93 @@ export async function runPolyglotFile(
 		stdout: "",
 		stderr: `No execution runner registered for "${languageId}".`,
 	};
+}
+
+export function executeBrainfuck(program: string, input = "", maxSteps = 250_000): {
+	ok: boolean;
+	output: string;
+	error?: string;
+} {
+	const code = program.replace(/[^><+\-.,[\]]/g, "");
+	const jumpMap = new Map<number, number>();
+	const stack: number[] = [];
+	for (let i = 0; i < code.length; i++) {
+		if (code[i] === "[") stack.push(i);
+		else if (code[i] === "]") {
+			const open = stack.pop();
+			if (open === undefined) {
+				return { ok: false, output: "", error: `Unmatched ']' at instruction #${i}` };
+			}
+			jumpMap.set(open, i);
+			jumpMap.set(i, open);
+		}
+	}
+	if (stack.length > 0) {
+		return { ok: false, output: "", error: "Unclosed '[' loop in Brainfuck program." };
+	}
+
+	const tape = new Uint8Array(30_000);
+	let ptr = 0;
+	let inIdx = 0;
+	let steps = 0;
+	let out = "";
+
+	for (let ip = 0; ip < code.length; ip++) {
+		if (++steps > maxSteps) {
+			return {
+				ok: false,
+				output: out,
+				error: `Execution halted after ${maxSteps} instructions (loop timeout).`,
+			};
+		}
+		const op = code[ip];
+		if (op === ">") ptr = (ptr + 1) % tape.length;
+		else if (op === "<") ptr = (ptr - 1 + tape.length) % tape.length;
+		else if (op === "+") tape[ptr] = (tape[ptr] + 1) & 0xff;
+		else if (op === "-") tape[ptr] = (tape[ptr] - 1) & 0xff;
+		else if (op === ".") out += String.fromCharCode(tape[ptr]);
+		else if (op === ",") tape[ptr] = inIdx < input.length ? input.charCodeAt(inIdx++) & 0xff : 0;
+		else if (op === "[" && tape[ptr] === 0) ip = jumpMap.get(ip)!;
+		else if (op === "]" && tape[ptr] !== 0) ip = jumpMap.get(ip)!;
+	}
+	return { ok: true, output: out };
+}
+
+export function validateXmlWellFormedness(src: string): { ok: boolean; summary: string } {
+	const stripped = src
+		.replace(/<!--[\s\S]*?-->/g, "")
+		.replace(/<\?[\s\S]*?\?>/g, "")
+		.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "")
+		.replace(/<!DOCTYPE[\s\S]*?>/gi, "");
+	const stack: string[] = [];
+	const reTag = /<\s*(\/?)([A-Za-z_][\w:.-]*)(?:[^>"']|"[^"]*"|'[^']*')*?(\/?)\s*>/g;
+	let m: RegExpExecArray | null;
+	let tagCount = 0;
+	while ((m = reTag.exec(stripped)) !== null) {
+		tagCount++;
+		const closing = m[1] === "/";
+		const tag = m[2];
+		const selfClosing = m[3] === "/";
+		if (selfClosing) continue;
+		if (closing) {
+			const top = stack.pop();
+			if (top !== tag) {
+				return {
+					ok: false,
+					summary: `XML mismatch: expected </${top ?? "EOF"}>, found </${tag}>`,
+				};
+			}
+		} else {
+			stack.push(tag);
+		}
+	}
+	if (stack.length > 0) {
+		return { ok: false, summary: `Unclosed XML tag(s): ${stack.join(", ")}` };
+	}
+	if (tagCount === 0) {
+		return { ok: false, summary: "No valid XML elements found." };
+	}
+	return { ok: true, summary: `XML well-formed (${tagCount} tags checked).` };
 }
 
 export function compileCppExplorer(

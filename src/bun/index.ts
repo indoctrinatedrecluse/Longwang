@@ -85,6 +85,7 @@ import {
 } from "./nativeCore";
 import { SqliteStore } from "./sqliteStore";
 import { ThemeManager } from "./themeManager";
+import { LicenseManager } from "./licenseManager";
 import { resolveToolchains } from "./toolchainResolver";
 import {
 	AI_PROVIDER_CATALOG,
@@ -120,7 +121,12 @@ const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
 
 const backdropBaseUrl = startBackdropMediaServer();
 const store = new SqliteStore();
-const extensionManager = new ExtensionManager(store);
+const licenseManager = new LicenseManager();
+const extensionManager = new ExtensionManager(
+	store,
+	undefined,
+	licenseManager.getSnapshot().mode,
+);
 const themeManager = new ThemeManager(store);
 const pieceTables = new Map<string, NativePieceTable>();
 const ptySessions = new Map<number, NativeConPty>();
@@ -1419,6 +1425,33 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 			cppScratchpadRun: (params) => {
 				return probeAndRunCppScratchpad(params);
 			},
+			licenseGetStatus: () => {
+				return licenseManager.getSnapshot();
+			},
+			licenseActivate: async (input) => {
+				const result = await licenseManager.activateLicense(input);
+				const extensionsPayload = extensionManager.setGlobalLicenseMode(
+					result.snapshot.mode,
+				);
+				return { result, extensionsPayload };
+			},
+			licenseValidate: async () => {
+				const result = await licenseManager.validateStoredLicense();
+				const extensionsPayload = extensionManager.setGlobalLicenseMode(
+					result.snapshot.mode,
+				);
+				return { result, extensionsPayload };
+			},
+			licenseRemove: async ({ password }) => {
+				const result = await licenseManager.removeLicense(password ?? "");
+				const extensionsPayload = extensionManager.setGlobalLicenseMode(
+					result.snapshot.mode,
+				);
+				return { result, extensionsPayload };
+			},
+			licenseRevealKey: () => {
+				return licenseManager.revealLicenseKey();
+			},
 		},
 	},
 });
@@ -1501,7 +1534,7 @@ mainWindow.on("close", () => {
 
 console.log(`Longwang v${APP_VERSION} started (${getCoreVersion()})`);
 
-// Check GitHub Releases once on app startup and notify webview if newer release exists
+// Check GitHub Releases & Licensor heartbeat once on app startup
 setTimeout(() => {
 	void checkForUpdates().then((res) => {
 		if (res.updateAvailable) {
@@ -1509,5 +1542,16 @@ setTimeout(() => {
 				rpc.send.updateAvailable(res);
 			} catch {}
 		}
+	});
+	void licenseManager.validateStoredLicense().then((res) => {
+		const extensionsPayload = extensionManager.setGlobalLicenseMode(
+			res.snapshot.mode,
+		);
+		try {
+			rpc.send.licenseUpdated({
+				snapshot: res.snapshot,
+				extensionsPayload,
+			});
+		} catch {}
 	});
 }, 1800);

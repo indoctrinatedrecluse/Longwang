@@ -1,0 +1,47 @@
+LONGWANG PROPRIETARY SOFTWARE LICENSE AGREEMENT
+
+Copyright (c) 2026 Abhishek Mitra (indoctrinatedrecluse). All Rights Reserved.
+
+NOTICE: This software, including all source code, native C++23 core binaries,
+scripts, UI components, themes, assets, extension packs, installers, and
+accompanying documentation (collectively, the "Software" or "Longwang"), is the
+sole and exclusive intellectual property of Abhishek Mitra
+(GitHub: indoctrinatedrecluse).
+
+1. ALL RIGHTS RESERVED
+All rights in and to the Software are strictly reserved by the Copyright Holder.
+No ownership, title, or implied license is granted except as expressly stated
+in a valid written license issued by the Copyright Holder.
+
+2. RESTRICTIONS
+Without prior express written permission from Abhishek Mitra
+(contact: abmitra1999@gmail.com), you may NOT:
+  (a) Copy, reproduce, fork for redistribution, or mirror the Software;
+  (b) Modify, adapt, translate, reverse engineer, decompile, or create
+      derivative works based upon the Software or any portion thereof;
+  (c) Redistribute, sublicense, publish, lease, rent, lend, or transfer the
+      Software or any modified version to any third party;
+  (d) Sell, resell, bundle for commercial sale, or exploit the Software
+      for commercial gain; or
+  (e) Bypass, tamper with, or circumvent license activation, hardware ID
+      (HWID) binding, trial timers, or paid extension entitlements.
+
+3. TRIAL & PAID LICENSE TIERS
+  - Evaluation Trial Mode: Permits temporary evaluation of core editing,
+    terminal, and language features for up to 60 days on a single workstation.
+  - Paid Licenses (USER, DEV, ADMIN): Issued exclusively through the
+    Copyright Holder's licensing authority and bound to hardware fingerprint
+    (HWID) and assigned credentials, unlocking all Studio and IDE extensions
+    for the authorized licensee seat count.
+
+4. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
+FROM THE USE OF THE SOFTWARE.
+
+For written permission, commercial licensing, enterprise seats, or source
+distribution inquiries, contact:
+  Abhishek Mitra (indoctrinatedrecluse)
+  Email: abmitra1999@gmail.com

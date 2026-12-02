@@ -14,7 +14,9 @@ import {
 	X,
 } from "lucide-solid";
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
+import type { LicenseMode } from "../../shared/licenseTypes";
 import type { BackdropMode } from "./BackdropStage";
+import LicenseBadge from "./LicenseBadge";
 
 export interface AppMenuItem {
 	id: string;
@@ -47,6 +49,10 @@ export interface TitleBarProps {
 	cppBuilding: boolean;
 	showCppBuild: boolean;
 	maximized: boolean;
+	licenseMode?: LicenseMode;
+	trialDaysRemaining?: number;
+	licenseExpired?: boolean;
+	onOpenLicenseModal?: () => void;
 	onStillClick: () => void;
 	onVideoClick: () => void;
 	onToggleRealmBar: () => void;
@@ -358,8 +364,20 @@ export default function TitleBar(props: TitleBarProps) {
 				</kbd>
 			</button>
 
-			{/* Right: Workbench Mode + Still/Video Switcher + Quick Actions + Custom Window Controls */}
+			{/* Right: License Badge + Workbench Mode + Still/Video Switcher + Quick Actions + Custom Window Controls */}
 			<div class="flex flex-wrap items-center gap-1.5 min-w-0 electrobun-webkit-app-region-no-drag">
+				<Show when={props.licenseMode}>
+					{(mode) => (
+						<LicenseBadge
+							mode={mode()}
+							trialDaysRemaining={props.trialDaysRemaining}
+							expired={props.licenseExpired}
+							variant="compact"
+							onClick={props.onOpenLicenseModal}
+							title="Open License & Entitlements (Help -> License)"
+						/>
+					)}
+				</Show>
 				<div class="flex items-center rounded-[var(--lw-radius)] border border-[var(--lw-border)] overflow-hidden bg-[var(--lw-btn-bg)]">
 					<button
 						type="button"

@@ -97,6 +97,14 @@ const lib = dlopen(dllPath, {
 
 	lw_dpapi_protect: { args: [FFIType.ptr, FFIType.u64], returns: FFIType.ptr },
 	lw_dpapi_unprotect: { args: [FFIType.ptr], returns: FFIType.ptr },
+
+	lw_reg_get_string: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+	lw_reg_set_string: {
+		args: [FFIType.ptr, FFIType.ptr, FFIType.ptr],
+		returns: FFIType.i32,
+	},
+	lw_reg_delete_value: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+	lw_get_machine_guid: { args: [], returns: FFIType.ptr },
 });
 
 function readOwnedString(p: Pointer | number | bigint | null): string {
@@ -286,4 +294,31 @@ export function dpapiUnprotect(cipher: string): string {
 	if (!cipher) return "";
 	const c = toCString(cipher);
 	return readOwnedString(lib.symbols.lw_dpapi_unprotect(c.ptr));
+}
+
+export function regGetString(subkey: string, valueName: string): string {
+	const cSub = toCString(subkey);
+	const cName = toCString(valueName);
+	return readOwnedString(lib.symbols.lw_reg_get_string(cSub.ptr, cName.ptr));
+}
+
+export function regSetString(
+	subkey: string,
+	valueName: string,
+	value: string,
+): boolean {
+	const cSub = toCString(subkey);
+	const cName = toCString(valueName);
+	const cVal = toCString(value);
+	return lib.symbols.lw_reg_set_string(cSub.ptr, cName.ptr, cVal.ptr) === 0;
+}
+
+export function regDeleteValue(subkey: string, valueName: string): boolean {
+	const cSub = toCString(subkey);
+	const cName = toCString(valueName);
+	return lib.symbols.lw_reg_delete_value(cSub.ptr, cName.ptr) === 0;
+}
+
+export function getMachineGuid(): string {
+	return readOwnedString(lib.symbols.lw_get_machine_guid());
 }

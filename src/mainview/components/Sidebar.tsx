@@ -154,6 +154,8 @@ export interface SidebarProps {
 	onApplyActiveText: (newText: string) => void;
 	onJumpLine: (line: number) => void;
 	hasStudioSlot: (slotId: string) => boolean;
+	isPaidLicensed?: boolean;
+	onOpenLicenseModal?: () => void;
 	onRunInTerminal: (command: string, cwd: string) => Promise<void>;
 	onToast: (msg: string) => void;
 	pieceStats: PieceTableStats | null;
@@ -513,6 +515,32 @@ export default function Sidebar(props: SidebarProps) {
 		return parts[parts.length - 1] ?? props.workspaceRoot;
 	};
 
+	const paidStudioTabs = new Set<SidebarTab>([
+		"git",
+		"gh-studio",
+		"debug-studio",
+		"test-explorer",
+		"cmake-presets",
+		"perf-profiler",
+		"api-client",
+		"db-browser",
+		"binary-inspector",
+		"code-lens",
+		"task-runner",
+		"bookmarks",
+		"markdown-preview",
+		"regex-sandbox",
+		"structured-data",
+		"snippet-vault",
+		"clipboard-diff",
+		"encoding-tools",
+		"env-studio",
+		"port-process",
+		"docker-studio",
+		"ai",
+		"antigravity",
+	]);
+
 	return (
 		<aside class="flex h-full shrink-0 border-r border-[var(--lw-border)] bg-[var(--lw-bg-panel)] lw-glass">
 			<nav
@@ -523,22 +551,32 @@ export default function Sidebar(props: SidebarProps) {
 					{(item) => {
 						const Icon = item.icon;
 						const active = () => props.activeTab === item.id;
+						const isTrialLocked = () =>
+							props.isPaidLicensed === false && paidStudioTabs.has(item.id);
 						return (
 							<button
 								type="button"
-								title={item.label}
+								title={isTrialLocked() ? `${item.label} [Paid License Required]` : item.label}
 								aria-label={item.label}
 								aria-pressed={active()}
 								onClick={() => props.onSelectTab(item.id)}
-								class={`w-8 h-8 shrink-0 rounded-md flex items-center justify-center transition-colors ${
+								class={`relative w-8 h-8 shrink-0 rounded-md flex items-center justify-center transition-colors ${
 									active()
 										? item.id === "cpp"
 											? "bg-[color-mix(in_srgb,var(--lw-amber)_20%,transparent)] text-[var(--lw-amber)] border border-[color-mix(in_srgb,var(--lw-amber)_45%,transparent)]"
 											: "bg-[color-mix(in_srgb,var(--lw-jade)_18%,transparent)] text-[var(--lw-jade)] border border-[color-mix(in_srgb,var(--lw-jade)_40%,transparent)]"
-										: "text-[var(--lw-muted)] hover:text-[var(--lw-text)] hover:bg-[var(--lw-bg-elevated)]"
+										: isTrialLocked()
+											? "text-[var(--lw-muted)]/60 hover:text-[var(--lw-amber)] hover:bg-[var(--lw-bg-elevated)]"
+											: "text-[var(--lw-muted)] hover:text-[var(--lw-text)] hover:bg-[var(--lw-bg-elevated)]"
 								}`}
 							>
 								<Icon class="w-4 h-4" />
+								<Show when={isTrialLocked()}>
+									<span
+										class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--lw-amber)]/85"
+										aria-hidden="true"
+									/>
+								</Show>
 							</button>
 						);
 					}}
@@ -657,23 +695,14 @@ export default function Sidebar(props: SidebarProps) {
 				</Show>
 
 				<Show when={props.activeTab === "git"}>
-					<Show
-						when={props.gitExtensionEnabled}
-						fallback={
-							<div class="p-3 space-y-2 text-xs text-[var(--lw-muted)]">
-								<div class="font-semibold text-[var(--lw-amber)]">
-									East Sea Git UI Extension Disabled
-								</div>
-								<p>Enable <code>longwang.ui-git-workbench</code> in the Extension Manager.</p>
-								<button
-									type="button"
-									onClick={props.onOpenExtensionManager}
-									class="px-2.5 py-1 rounded border border-[var(--lw-jade)] text-[var(--lw-jade)]"
-								>
-									Open Extension Manager
-								</button>
-							</div>
-						}
+					<StudioGate
+						enabled={props.gitExtensionEnabled}
+						extensionId="longwang.ui-git-workbench"
+						title="East Sea Git SCM Workbench"
+						description="Stage, unstage, diff, commit & branch log via real git CLI."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
+						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<GitPanel
 							workspaceRoot={props.workspaceRoot}
@@ -685,7 +714,7 @@ export default function Sidebar(props: SidebarProps) {
 							onOpenFile={(p) => props.onOpenFile(p)}
 							onDiffFile={props.onDiffGitFile}
 						/>
-					</Show>
+					</StudioGate>
 				</Show>
 
 				<Show when={props.activeTab === "search"}>
@@ -974,6 +1003,8 @@ export default function Sidebar(props: SidebarProps) {
 						logs={props.extensionLogs}
 						userExtDir={props.userExtDir}
 						resolution={props.extensionResolution}
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onToggle={props.onToggleExtension}
 						onSetStrategy={props.onSetExtensionStrategy}
 						onPinConflictWinner={props.onPinExtensionConflict}
@@ -997,25 +1028,14 @@ export default function Sidebar(props: SidebarProps) {
 				</Show>
 
 				<Show when={props.activeTab === "ai"}>
-					<Show
-						when={props.aiExtensionEnabled}
-						fallback={
-							<div class="p-4 text-xs text-[var(--lw-muted)] space-y-2">
-								<div class="font-semibold text-[var(--lw-amber)]">
-									Longwang Oracle Extension Disabled
-								</div>
-								<p>
-									Enable <strong>longwang.ui-ai-oracle</strong> inside Extension Manager to use BYOK Agentic AI Chat.
-								</p>
-								<button
-									type="button"
-									onClick={props.onOpenExtensionManager}
-									class="px-2.5 py-1 rounded border border-[var(--lw-jade)] text-[var(--lw-jade)]"
-								>
-									Open Extension Manager
-								</button>
-							</div>
-						}
+					<StudioGate
+						enabled={props.aiExtensionEnabled}
+						extensionId="longwang.ui-ai-oracle"
+						title="Longwang Oracle BYOK AI Chat"
+						description="BYOK Agentic AI coding chat with DPAPI key vault, workspace history, and inline completion toggle."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
+						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<AiChatPanel
 							catalog={props.aiCatalog}
@@ -1047,29 +1067,18 @@ export default function Sidebar(props: SidebarProps) {
 							onToggleInlineAi={props.onToggleInlineAi}
 							onInlineAiConfigChange={props.onInlineAiConfigChange}
 						/>
-					</Show>
+					</StudioGate>
 				</Show>
 
 				<Show when={props.activeTab === "antigravity"}>
-					<Show
-						when={props.acpExtensionEnabled}
-						fallback={
-							<div class="p-4 text-xs text-[var(--lw-muted)] space-y-2">
-								<div class="font-semibold text-[var(--lw-amber)]">
-									Antigravity ACP Extension Disabled
-								</div>
-								<p>
-									Enable <strong>longwang.ui-antigravity-acp</strong> inside Extension Manager to use native Antigravity ACP.
-								</p>
-								<button
-									type="button"
-									onClick={props.onOpenExtensionManager}
-									class="px-2.5 py-1 rounded border border-[var(--lw-jade)] text-[var(--lw-jade)]"
-								>
-									Open Extension Manager
-								</button>
-							</div>
-						}
+					<StudioGate
+						enabled={props.acpExtensionEnabled}
+						extensionId="longwang.ui-antigravity-acp"
+						title="Antigravity ACP Agent"
+						description="Native Agent Client Protocol (ACP) coding agent panel integrated with Google Antigravity."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
+						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<AntigravityPanel
 							binaryStatus={props.acpBinaryStatus}
@@ -1097,7 +1106,7 @@ export default function Sidebar(props: SidebarProps) {
 							}
 							onInsertCode={props.onInsertAiCode}
 						/>
-					</Show>
+					</StudioGate>
 				</Show>
 
 				<Show when={props.activeTab === "gh-studio"}>
@@ -1106,6 +1115,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-git-gh-studio"
 						title="Git & GitHub CLI Studio"
 						description="Commit graph visualizer, branches, stashes, and live gh run watch CI/CD monitor."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<GitGhStudioPanel
@@ -1121,6 +1132,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-debug-watch-studio"
 						title="Debugging & Watch Studio Pro"
 						description="Multi-thread GDB/MI inspector, conditional breakpoints, live memory hex reader, CPU registers & disassembly."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<DebugWatchStudioPanel
@@ -1150,6 +1163,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-test-explorer"
 						title="Test Explorer"
 						description="Unified CTest, Bun Test, Cargo, Go, and Pytest discovery & test runner."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<TestExplorerPanel
@@ -1166,6 +1181,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-cmake-presets"
 						title="CMake Presets & C++ Packages"
 						description="CMakePresets.json orchestrator, toolchain audit, and vcpkg/Conan package browser."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<CmakeDepsPanel
@@ -1182,6 +1199,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-perf-profiler"
 						title="Performance & Build Profiler"
 						description="Clang -ftime-trace flamecharts, Ninja .ninja_log timing breakdown, and micro-benchmarks."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<PerfProfilerPanel
@@ -1200,6 +1219,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-api-client"
 						title="REST / WebSocket API Client"
 						description="Workspace-saved HTTP request runner and live WebSocket frame console."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<ApiClientPanel
@@ -1215,6 +1236,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-db-browser"
 						title="SQLite / CSV / DuckDB Studio"
 						description="Schema inspector and interactive SQL query grid across workspace databases and CSV/TSV datasets."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<DbBrowserPanel
@@ -1230,6 +1253,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-binary-pe-inspector"
 						title="PE / ELF Binary Inspector"
 						description="Inspect Windows PE32/PE32+ sections, DLL imports/exports, objdump disassembly, and raw hex pages."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<BinaryInspectorPanel workspaceRoot={props.workspaceRoot} />
@@ -1242,6 +1267,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-code-lens"
 						title="Git Blame & TODO Radar"
 						description="Line-by-line git blame attribution, workspace TODO/FIXME/HACK/BUG radar, and complexity metrics."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<CodeLensPanel
@@ -1259,6 +1286,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-task-runner"
 						title="Task Runner Matrix"
 						description="Discover and execute package.json, .vscode/tasks.json, CMake, PowerShell, and custom tasks."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<TaskRunnerPanel
@@ -1275,6 +1304,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-bookmarks-outline"
 						title="Bookmarks Studio"
 						description="Persistent SQLite line-accurate bookmarks and notes across files."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<BookmarksPanel
@@ -1293,6 +1324,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-markdown-preview"
 						title="Markdown Preview Studio"
 						description="Live Markdown previewer with clickable TOC outline and HTML export."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<MarkdownPreviewPanel
@@ -1310,6 +1343,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-regex-sandbox"
 						title="Regex Sandbox Workshop"
 						description="Live regex tester, capture group table, and one-click replace on active buffer."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<RegexSandboxPanel
@@ -1327,6 +1362,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-json-yaml-toml"
 						title="JSON / YAML Structured Data Studio"
 						description="JSON validator, formatter, key sorter, dot-path query, and YAML converter."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<StructuredDataPanel
@@ -1344,6 +1381,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-snippet-vault"
 						title="Custom Snippet Vault"
 						description="Reusable SQLite snippet library across languages with instant editor insert."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<SnippetVaultPanel
@@ -1363,6 +1402,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-diff-clipboard"
 						title="Clipboard Ring & Text Diff Studio"
 						description="Capture clipboard/buffer clips into a ring history and compare any two snippets."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<ClipboardDiffPanel
@@ -1381,6 +1422,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-hex-encoding"
 						title="Encoder, Crypto Hash & JWT Tools"
 						description="Base64, URL, Hex, MD5/SHA-256/SHA-512, JWT decoder, Epoch converter, and UUIDs."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<EncodingHashPanel onToast={props.onToast} />
@@ -1393,6 +1436,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-env-secrets"
 						title="Workspace .env Studio"
 						description="Discover and edit .env files, compare against .env.example, and mask secrets."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<EnvSecretsPanel
@@ -1408,6 +1453,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-port-process"
 						title="Local Ports & Process Monitor"
 						description="Live host TCP listening ports, PIDs, memory usage, and kill action."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<PortProcessPanel onToast={props.onToast} />
@@ -1420,6 +1467,8 @@ export default function Sidebar(props: SidebarProps) {
 						extensionId="longwang.ui-docker-containers"
 						title="Docker & Container Workbench"
 						description="Inspect containers, images, logs, and Compose projects using host Docker/Podman."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
 						onOpenExtensionManager={props.onOpenExtensionManager}
 					>
 						<DockerWorkbenchPanel

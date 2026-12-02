@@ -16,6 +16,8 @@ export interface ExtensionManagerModalProps {
 	logs: ExtensionLogEntry[];
 	userExtDir: string;
 	resolution: ExtensionResolutionSummary;
+	isPaidLicensed?: boolean;
+	onOpenLicenseModal?: () => void;
 	onToggle: (id: string, enabled: boolean) => Promise<void>;
 	onSetStrategy: (strategy: ConflictResolutionStrategy) => Promise<void>;
 	onPinConflictWinner: (conflictKey: string, winnerId: string | null) => Promise<void>;
@@ -82,6 +84,11 @@ export default function ExtensionManagerModal(props: ExtensionManagerModalProps)
 					logs={props.logs}
 					userExtDir={props.userExtDir}
 					resolution={props.resolution}
+					isPaidLicensed={props.isPaidLicensed}
+					onOpenLicenseModal={() => {
+						props.onClose();
+						props.onOpenLicenseModal?.();
+					}}
 					onToggle={props.onToggle}
 					onSetStrategy={props.onSetStrategy}
 					onPinConflictWinner={props.onPinConflictWinner}

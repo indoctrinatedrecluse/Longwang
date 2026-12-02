@@ -15,10 +15,36 @@ import type {
 	LicenseTier,
 	LongwangExtensionRecord,
 } from "../shared/extensionTypes";
+import type { LicenseMode } from "../shared/licenseTypes";
 import { BUILTIN_EXTENSIONS } from "./builtinExtensions";
 import { resolveExtensions } from "./extensionResolver";
 import { evalWren } from "./nativeCore";
 import type { SqliteStore } from "./sqliteStore";
+
+const TERMINAL_AND_CORE_EXCLUDED_IDS = new Set([
+	"longwang.four-seas-conpty",
+	"longwang.ui-polyglot-runner",
+	"longwang.night-pearl-crdt",
+	"longwang.wren-oracles",
+]);
+
+export function requiresPaidLicenseForExtension(
+	ext: Pick<LongwangExtensionRecord, "id" | "category" | "license">,
+): boolean {
+	if (ext.category === "language" || ext.category === "theme-helper") {
+		return false;
+	}
+	if (TERMINAL_AND_CORE_EXCLUDED_IDS.has(ext.id)) {
+		return false;
+	}
+	if (ext.license?.requiresPaid === false) {
+		return false;
+	}
+	if (ext.license?.requiresPaid === true) {
+		return true;
+	}
+	return ext.category === "ui-editor" || ext.category === "ui-ide";
+}
 
 interface LoadedDllExtension {
 	record: LongwangExtensionRecord;
@@ -39,6 +65,7 @@ export class ExtensionManager {
 	private dllHandlers = new Map<string, LoadedDllExtension>();
 	private logs: ExtensionLogEntry[] = [];
 	private userExtDir: string;
+	private globalLicenseMode: LicenseMode = "trial";
 	private resolution: ExtensionResolutionSummary = {
 		strategy: "user-first",
 		resolvedCapabilities: {},
@@ -53,10 +80,40 @@ export class ExtensionManager {
 	constructor(
 		store: SqliteStore,
 		userExtDir = join(homedir(), ".longwang", "extensions"),
+		initialLicenseMode: LicenseMode = "trial",
 	) {
 		this.store = store;
 		this.userExtDir = userExtDir;
+		this.globalLicenseMode = initialLicenseMode;
 		mkdirSync(this.userExtDir, { recursive: true });
+	}
+
+	getGlobalLicenseMode(): LicenseMode {
+		return this.globalLicenseMode;
+	}
+
+	isPaidLicenseActive(): boolean {
+		return (
+			this.globalLicenseMode === "user" ||
+			this.globalLicenseMode === "dev" ||
+			this.globalLicenseMode === "admin"
+		);
+	}
+
+	setGlobalLicenseMode(mode: LicenseMode) {
+		this.globalLicenseMode = mode;
+		for (const ext of this.extensions.values()) {
+			this.applyLicenseState(ext);
+		}
+		this.log(
+			"longwang.license",
+			mode === "trial" ? "warn" : "info",
+			mode === "trial"
+				? "License mode -> Trial (UI studios locked; languages & terminal active)"
+				: `License mode -> ${mode.toUpperCase()} (All UI studios unlocked)`,
+		);
+		this.recomputeResolution();
+		return this.getListAndLogs();
 	}
 
 	private log(
@@ -110,14 +167,36 @@ export class ExtensionManager {
 	}
 
 	private applyLicenseState(record: LongwangExtensionRecord): LongwangExtensionRecord {
+		const paidRequired = requiresPaidLicenseForExtension(record);
+		const paidActive = this.isPaidLicenseActive();
 		const savedLic = this.store.getExtensionLicense(record.id);
-		if (savedLic && record.license) {
+
+		if (paidRequired) {
+			const tier: LicenseTier =
+				record.license?.tier === "enterprise" ? "enterprise" : "pro";
+			const entitled = paidActive && (savedLic ? savedLic.entitled : true);
 			record.license = {
 				...record.license,
+				tier,
+				requiresPaid: true,
+				entitled,
+				featureGate: record.license?.featureGate ?? "paid-studio",
+			};
+		} else if (savedLic && record.license) {
+			record.license = {
+				...record.license,
+				requiresPaid: false,
 				entitled: savedLic.entitled,
 				tier: savedLic.tier,
 			};
+		} else if (record.license) {
+			record.license = {
+				...record.license,
+				requiresPaid: false,
+				entitled: true,
+			};
 		}
+
 		if (record.license && !record.license.entitled) {
 			record.status = "license-locked";
 		} else if (record.status !== "error") {

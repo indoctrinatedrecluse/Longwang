@@ -1,7 +1,13 @@
 import { Electroview } from "electrobun/view";
 import type { AiStreamEvent } from "../../shared/aiTypes";
 import type { DebugSessionState } from "../../shared/ideTypes";
+import type { LicenseSnapshot } from "../../shared/licenseTypes";
 import type { LongwangRPCSchema, LspDiagnostic } from "../../shared/rpcSchema";
+import type {
+	ExtensionLogEntry,
+	ExtensionResolutionSummary,
+	LongwangExtensionRecord,
+} from "../../shared/extensionTypes";
 import type { GhRunWatchEvent } from "../../shared/studioTypes";
 import type { UpdateCheckResult } from "../../shared/updaterTypes";
 
@@ -16,6 +22,15 @@ type DebugListener = (payload: DebugSessionState) => void;
 type AiStreamListener = (payload: AiStreamEvent) => void;
 type ExternalFileListener = (payload: { filePath: string; content: string }) => void;
 type GhRunWatchListener = (payload: GhRunWatchEvent) => void;
+type LicenseUpdatedListener = (payload: {
+	snapshot: LicenseSnapshot;
+	extensionsPayload: {
+		extensions: LongwangExtensionRecord[];
+		logs: ExtensionLogEntry[];
+		userExtDir: string;
+		resolution: ExtensionResolutionSummary;
+	};
+}) => void;
 
 const ptyOutputListeners = new Set<PtyOutputListener>();
 const ptyExitListeners = new Set<PtyExitListener>();
@@ -25,6 +40,7 @@ const debugListeners = new Set<DebugListener>();
 const aiStreamListeners = new Set<AiStreamListener>();
 const externalFileListeners = new Set<ExternalFileListener>();
 const ghRunWatchListeners = new Set<GhRunWatchListener>();
+const licenseUpdatedListeners = new Set<LicenseUpdatedListener>();
 
 const rpc = Electroview.defineRPC<LongwangRPCSchema>({
 	maxRequestTime: 180000,
@@ -53,6 +69,9 @@ const rpc = Electroview.defineRPC<LongwangRPCSchema>({
 			},
 			ghRunWatch: (payload) => {
 				for (const fn of ghRunWatchListeners) fn(payload);
+			},
+			licenseUpdated: (payload) => {
+				for (const fn of licenseUpdatedListeners) fn(payload);
 			},
 		},
 	},
@@ -99,4 +118,9 @@ export function onExternalFileUpdated(fn: ExternalFileListener): () => void {
 export function onGhRunWatch(fn: GhRunWatchListener): () => void {
 	ghRunWatchListeners.add(fn);
 	return () => ghRunWatchListeners.delete(fn);
+}
+
+export function onLicenseUpdated(fn: LicenseUpdatedListener): () => void {
+	licenseUpdatedListeners.add(fn);
+	return () => licenseUpdatedListeners.delete(fn);
 }

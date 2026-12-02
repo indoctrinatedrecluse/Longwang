@@ -4,7 +4,7 @@ export default {
 	app: {
 		name: "Longwang",
 		identifier: "dev.longwang.editor",
-		version: "0.4.0",
+		version: "0.5.0",
 	},
 	build: {
 		mainProcess: "bun",
@@ -18,6 +18,7 @@ export default {
 			"dist/longwang-crest.png": "views/mainview/longwang-crest.png",
 			"assets/longwang.ico": "longwang.ico",
 			"CHANGELOG.md": "CHANGELOG.md",
+			"LICENSE": "LICENSE",
 			"native/build/longwang_core.dll": "bin/longwang_core.dll",
 			"native/build/extensions/dragon_metrics_ext.dll": "bin/extensions/dragon_metrics_ext.dll",
 		},

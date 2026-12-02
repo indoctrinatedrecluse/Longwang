@@ -59,6 +59,12 @@ import type {
 	UserSnippetItem,
 	WorkspaceTaskItem,
 } from "./studioTypes";
+import type {
+	ActivateLicenseInput,
+	LicenseActionResult,
+	LicenseSnapshot,
+	RevealLicenseKeyResult,
+} from "./licenseTypes";
 import type { LongwangTheme } from "./themeTypes";
 import type { ToolchainResolutionReport } from "./toolchainTypes";
 import type {
@@ -1035,6 +1041,51 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				};
 				response: CppScratchpadResult;
 			};
+			// v0.5.0 Sovereign Licensing & Live Extension Entitlements
+			licenseGetStatus: {
+				params: undefined;
+				response: LicenseSnapshot;
+			};
+			licenseActivate: {
+				params: ActivateLicenseInput;
+				response: {
+					result: LicenseActionResult;
+					extensionsPayload: {
+						extensions: LongwangExtensionRecord[];
+						logs: ExtensionLogEntry[];
+						userExtDir: string;
+						resolution: ExtensionResolutionSummary;
+					};
+				};
+			};
+			licenseValidate: {
+				params: undefined;
+				response: {
+					result: LicenseActionResult;
+					extensionsPayload: {
+						extensions: LongwangExtensionRecord[];
+						logs: ExtensionLogEntry[];
+						userExtDir: string;
+						resolution: ExtensionResolutionSummary;
+					};
+				};
+			};
+			licenseRemove: {
+				params: { password?: string };
+				response: {
+					result: LicenseActionResult;
+					extensionsPayload: {
+						extensions: LongwangExtensionRecord[];
+						logs: ExtensionLogEntry[];
+						userExtDir: string;
+						resolution: ExtensionResolutionSummary;
+					};
+				};
+			};
+			licenseRevealKey: {
+				params: undefined;
+				response: RevealLicenseKeyResult;
+			};
 		};
 		messages: Record<never, unknown>;
 	};
@@ -1049,6 +1100,15 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 			aiStream: AiStreamEvent;
 			externalFileUpdated: { filePath: string; content: string };
 			ghRunWatch: GhRunWatchEvent;
+			licenseUpdated: {
+				snapshot: LicenseSnapshot;
+				extensionsPayload: {
+					extensions: LongwangExtensionRecord[];
+					logs: ExtensionLogEntry[];
+					userExtDir: string;
+					resolution: ExtensionResolutionSummary;
+				};
+			};
 		};
 	};
 }

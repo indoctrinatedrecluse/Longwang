@@ -26,6 +26,27 @@ using lw::PieceTable;
 using lw::alloc_cstr;
 using lw::json_quote;
 
+#ifdef _WIN32
+static std::wstring utf8_to_wide(const char* s) {
+    if (!s || !*s) return L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (n <= 1) return L"";
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), n);
+    while (!w.empty() && w.back() == L'\0') w.pop_back();
+    return w;
+}
+
+static std::string wide_to_utf8(std::wstring_view w) {
+    if (w.empty()) return "";
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return "";
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+#endif
+
 extern "C" {
 
 void lw_free_string(const char* ptr) {
@@ -33,7 +54,7 @@ void lw_free_string(const char* ptr) {
 }
 
 const char* lw_version(void) {
-    return "longwang_core/0.4.0 (C++23 + PieceTable + Wren 0.4.0 + ConPTY + DPAPI)";
+    return "longwang_core/0.5.0 (C++23 + PieceTable + Wren 0.4.0 + ConPTY + DPAPI + Registry)";
 }
 
 // ---------------------------------------------------------------------------
@@ -266,6 +287,107 @@ const char* lw_dpapi_unprotect(const char* base64_cipher_utf8) {
     return alloc_cstr(plain);
 #else
     return alloc_cstr(sv);
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// Win32 Registry & Machine GUID Helpers
+// ---------------------------------------------------------------------------
+
+const char* lw_reg_get_string(const char* subkey_utf8, const char* value_name_utf8) {
+#ifdef _WIN32
+    if (!subkey_utf8 || !value_name_utf8) return alloc_cstr("");
+    std::wstring subkey = utf8_to_wide(subkey_utf8);
+    std::wstring valname = utf8_to_wide(value_name_utf8);
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return alloc_cstr("");
+    }
+    DWORD type = 0;
+    DWORD bytes = 0;
+    LSTATUS st = RegQueryValueExW(hKey, valname.c_str(), nullptr, &type, nullptr, &bytes);
+    if (st != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) || bytes < sizeof(wchar_t)) {
+        RegCloseKey(hKey);
+        return alloc_cstr("");
+    }
+    std::wstring buf((bytes / sizeof(wchar_t)) + 1, L'\0');
+    st = RegQueryValueExW(hKey, valname.c_str(), nullptr, &type, reinterpret_cast<LPBYTE>(buf.data()), &bytes);
+    RegCloseKey(hKey);
+    if (st != ERROR_SUCCESS) return alloc_cstr("");
+    size_t len = wcsnlen(buf.data(), buf.size());
+    return alloc_cstr(wide_to_utf8(std::wstring_view(buf.data(), len)));
+#else
+    (void)subkey_utf8;
+    (void)value_name_utf8;
+    return alloc_cstr("");
+#endif
+}
+
+int lw_reg_set_string(const char* subkey_utf8, const char* value_name_utf8, const char* value_utf8) {
+#ifdef _WIN32
+    if (!subkey_utf8 || !value_name_utf8 || !value_utf8) return -1;
+    std::wstring subkey = utf8_to_wide(subkey_utf8);
+    std::wstring valname = utf8_to_wide(value_name_utf8);
+    std::wstring value = utf8_to_wide(value_utf8);
+    HKEY hKey = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
+        return -1;
+    }
+    const DWORD byte_len = static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t));
+    LSTATUS st = RegSetValueExW(hKey, valname.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()), byte_len);
+    RegCloseKey(hKey);
+    return st == ERROR_SUCCESS ? 0 : -1;
+#else
+    (void)subkey_utf8;
+    (void)value_name_utf8;
+    (void)value_utf8;
+    return -1;
+#endif
+}
+
+int lw_reg_delete_value(const char* subkey_utf8, const char* value_name_utf8) {
+#ifdef _WIN32
+    if (!subkey_utf8 || !value_name_utf8) return -1;
+    std::wstring subkey = utf8_to_wide(subkey_utf8);
+    std::wstring valname = utf8_to_wide(value_name_utf8);
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, KEY_WRITE, &hKey) != ERROR_SUCCESS) {
+        return 0;
+    }
+    LSTATUS st = RegDeleteValueW(hKey, valname.c_str());
+    RegCloseKey(hKey);
+    return (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND) ? 0 : -1;
+#else
+    (void)subkey_utf8;
+    (void)value_name_utf8;
+    return -1;
+#endif
+}
+
+const char* lw_get_machine_guid(void) {
+#ifdef _WIN32
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            L"SOFTWARE\\Microsoft\\Cryptography",
+            0,
+            KEY_READ | KEY_WOW64_64KEY,
+            &hKey
+        ) != ERROR_SUCCESS) {
+        return alloc_cstr("");
+    }
+    wchar_t buf[256]{};
+    DWORD bytes = sizeof(buf);
+    DWORD type = 0;
+    LSTATUS st = RegQueryValueExW(hKey, L"MachineGuid", nullptr, &type, reinterpret_cast<LPBYTE>(buf), &bytes);
+    RegCloseKey(hKey);
+    if (st != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) {
+        return alloc_cstr("");
+    }
+    size_t len = wcsnlen(buf, 256);
+    return alloc_cstr(wide_to_utf8(std::wstring_view(buf, len)));
+#else
+    return alloc_cstr("");
 #endif
 }
 

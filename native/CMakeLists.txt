@@ -40,7 +40,7 @@ target_include_directories(longwang_core PUBLIC
 
 target_link_libraries(longwang_core PRIVATE wren_vm)
 if(WIN32)
-  target_link_libraries(longwang_core PRIVATE crypt32)
+  target_link_libraries(longwang_core PRIVATE crypt32 advapi32)
 endif()
 
 if(MSVC)

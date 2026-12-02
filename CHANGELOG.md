@@ -2,6 +2,26 @@
 
 All notable changes to **Longwang (龍王)** are documented in this file.
 
+## [0.5.0] - 2026-12-02
+
+### Added
+- **Sovereign Licensing & Licensor Server Integration (`licenseManager.ts`, `native/src/longwang_core.cpp`, `LicenseModal.tsx`, `LicenseBadge.tsx`)**:
+  - Integrated with `Licensor` REST API (`https://licensor-h5zdysrkqa-uc.a.run.app/api/v1/license/activate`, `/validate`, `/deactivate`) with machine-stable Win32 Hardware ID (`MachineGuid` + host SHA-256 `LW-...`).
+  - **Tier Rules**:
+    - `ADM-xxxx-xxxx-xxxx` (**ADMIN**): Requires server-assigned username & HWID binding without password verification.
+    - `DEV-xxxx-xxxx-xxxx` (**DEV**) & `USER-xxxx-xxxx-xxxx` (**USER**): Full username, password, and HWID verification with seat management.
+    - **60-Day Evaluation Trial**: Always active in the absence of a paid license; encrypted start epoch stored persistently in Windows Registry (`HKCU\Software\Longwang\License`).
+  - **Encrypted Persistent Win32 Registry Vault & UI Controls**: Native C++23 Win32 DPAPI + Registry helpers persist encrypted license blobs safely across uninstalls, reinstalls, and updates. Added **Help -> License...** modal with masked keys, on-demand **Reveal / Hide** button, **Heartbeat**, **Remove License**, and full **`LICENSE`** agreement display beneath user details.
+  - **Ascending Prestige License Badges**: Custom progressive CSS & SVG badges (`TRIAL` -> `USER` -> `DEV` -> `ADMIN`) rendered live in the **Title Bar**, **Status Bar**, and **License Modal**.
+- **Seamless Paid Extension Gating & Excluded Core Realms (`extensionManager.ts`, `StudioGate.tsx`, `Sidebar.tsx`, `ExtensionsPanel.tsx`)**:
+  - UI Studios & UI IDE extensions (`Git/gh Studio`, `Debug Watch Studio`, `AI Oracle`, `Antigravity ACP`, `Minimap`, `Diff Studio`, and all 20 workbench studios) require a Paid license and unlock/lock **live without reloading** when license state changes.
+  - **Excluded from Gating (Always Active in Trial)**: All language packs, syntax grammars, language snippets, **Four Seas ConPTY Terminal**, **Polyglot Runner**, **File Explorer**, **Sea Search**, **Wren**, **Night-Pearl CRDT**, and **Themes**.
+- **24+ New Programming, Scientific, Systems & Hardware Languages (`builtinExtensions.ts`, `cmLanguage.ts`, `toolchainResolver.ts`, `polyglotRunner.ts`, `App.tsx`)**:
+  - Added full syntax highlighting, snippets, conflict resolution entries, compiler/interpreter detection, and runners for **Zig**, **Swift**, **Dart / Flutter**, **Scala**, **Julia**, **R / RMarkdown**, **Octave / MATLAB**, **Haskell**, **OCaml**, **Erlang**, **Clojure**, **D Language**, **Fortran 90/2003**, **Perl**, **Verilog / SystemVerilog**, **VHDL**, **Assembly (GAS/x86)**, **WebAssembly Text (WAT)**, **XML / SVG / MSBuild**, **Dockerfile**, **Protocol Buffers**, **LaTeX / TeX**, **NSIS**, **Sass**, **Diff / Patch**, and **Brainfuck** (with a built-in Brainfuck VM interpreter & XML well-formedness validator).
+  - Added **Command Palette** actions to switch active file syntax highlighting dynamically (`Language: Switch Syntax Highlighting -> ...`), reset auto-detection, execute files via newly detected toolchains, and open **Help -> License**.
+- **Proprietary `LICENSE` Agreement (`LICENSE`, `electrobun.config.ts`)**:
+  - Added root repository `LICENSE` reserving all rights to Abhishek Mitra (`indoctrinatedrecluse`) © 2026 and requiring written permission from `abmitra1999@gmail.com` for modification, redistribution, or sale, bundled into builds and rendered inside the License modal.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

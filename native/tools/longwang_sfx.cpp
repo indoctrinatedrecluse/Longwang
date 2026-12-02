@@ -29,7 +29,7 @@ namespace fs = std::filesystem;
 #endif
 
 constexpr int IDI_APP_ICON = 101;
-constexpr wchar_t LONGWANG_APP_VERSION[] = L"0.4.0";
+constexpr wchar_t LONGWANG_APP_VERSION[] = L"0.5.0";
 constexpr wchar_t UNINSTALL_REG_KEY[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Longwang";
 
 constexpr int IDC_EDIT_DIR = 1001;
@@ -454,7 +454,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             SendMessageW(st->chkStartMenu, BM_SETCHECK, BST_CHECKED, 0);
             SendMessageW(st->chkLaunch, BM_SETCHECK, BST_CHECKED, 0);
 
-            st->lblStatus = CreateWindowW(L"STATIC", L"Ready to install Longwang v0.4.0 (C++23 Core + Polyglot Studio).",
+            st->lblStatus = CreateWindowW(L"STATIC", L"Ready to install Longwang v0.5.0 (C++23 Core + Polyglot Studio).",
                                           WS_CHILD | WS_VISIBLE, pad, 274, 484, 20, hwnd, ctrl_id(IDC_STATUS_LABEL), nullptr, nullptr);
             st->progressBar = CreateWindowExW(0, PROGRESS_CLASSW, nullptr, WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
                                               pad, 298, 484, 16, hwnd, ctrl_id(IDC_PROGRESS), nullptr, nullptr);
@@ -499,7 +499,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
             SelectObject(hdc, st->fontSub);
             SetTextColor(hdc, COL_GOLD);
-            TextOutW(hdc, 100, 50, L"Version 0.4.0 · Polyglot Code Studio & C++23 Dragon Kiln IDE", 60);
+            TextOutW(hdc, 100, 50, L"Version 0.5.0 · Polyglot Code Studio & C++23 Dragon Kiln IDE", 60);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -687,7 +687,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     HWND hwnd = CreateWindowExW(
         0,
         wc.lpszClassName,
-        L"Longwang v0.4.0 Setup",
+        L"Longwang v0.5.0 Setup",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         sx, sy, width, height,
         nullptr, nullptr, hInst, &state

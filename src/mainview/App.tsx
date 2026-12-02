@@ -67,6 +67,8 @@ import DiffMergeModal from "./components/DiffMergeModal";
 import DocsModal from "./components/DocsModal";
 import EditorTabsBar from "./components/EditorTabsBar";
 import ExtensionManagerModal from "./components/ExtensionManagerModal";
+import LicenseBadge from "./components/LicenseBadge";
+import LicenseModal from "./components/LicenseModal";
 import ShortcutsModal from "./components/ShortcutsModal";
 import Sidebar, { type SidebarTab } from "./components/Sidebar";
 import SplashOverlay from "./components/SplashOverlay";
@@ -82,10 +84,12 @@ import {
 	onAiStream,
 	onDbgState,
 	onExternalFileUpdated,
+	onLicenseUpdated,
 	onLspDiagnostics,
 	onUpdateAvailable,
 } from "./lib/rpcClient";
 import { applyThemeToDocument } from "./lib/themeEngine";
+import type { LicenseSnapshot } from "../shared/licenseTypes";
 import type { UpdateCheckResult } from "../shared/updaterTypes";
 
 interface TabDocument {
@@ -242,6 +246,11 @@ export default function App() {
 	const [aboutModalOpen, setAboutModalOpen] = createSignal(false);
 	const [docsModalOpen, setDocsModalOpen] = createSignal(false);
 	const [aiVaultModalOpen, setAiVaultModalOpen] = createSignal(false);
+	const [licenseModalOpen, setLicenseModalOpen] = createSignal(false);
+	const [licenseSnapshot, setLicenseSnapshot] = createSignal<LicenseSnapshot | null>(null);
+	const [languageOverrideByFile, setLanguageOverrideByFile] = createSignal<
+		Record<string, string>
+	>({});
 	const [updateResult, setUpdateResult] = createSignal<UpdateCheckResult | null>(
 		null,
 	);
@@ -289,8 +298,15 @@ export default function App() {
 	const activeIsCpp = createMemo(() => isCppFile(activePath()));
 	const activeLang = createMemo(() => {
 		const p = activePath();
-		return p ? resolveLanguage(p, extensionResolution().resolvedGrammars) : null;
+		return p
+			? resolveLanguage(
+					p,
+					extensionResolution().resolvedGrammars,
+					languageOverrideByFile()[p] ?? null,
+				)
+			: null;
 	});
+	const isPaidLicensed = createMemo(() => licenseSnapshot()?.isPaid ?? false);
 	const cppLangEnabled = createMemo(() =>
 		extensionResolution().resolvedLanguages.some((l) => l.id === "cpp"),
 	);
@@ -1634,6 +1650,35 @@ export default function App() {
 			label: `Toolchain: Run Active File via ${lt.name} (${lt.source})`,
 			run: () => void handleRunPolyglot(),
 		})) ?? []),
+		...extensionResolution().resolvedLanguages.map((lang) => ({
+			id: `set-lang:${lang.id}`,
+			category: "LANG",
+			label: `Language: Switch Syntax Highlighting -> ${lang.name} (${lang.id})`,
+			run: () => {
+				const fp = activePath();
+				if (!fp) {
+					showToast("Open a file first to switch syntax mode");
+					return;
+				}
+				setLanguageOverrideByFile((prev) => ({ ...prev, [fp]: lang.id }));
+				showToast(`Syntax mode -> ${lang.name}`);
+			},
+		})),
+		{
+			id: "reset-lang-auto",
+			category: "LANG",
+			label: "Language: Auto-Detect Syntax Highlighting for Active File",
+			run: () => {
+				const fp = activePath();
+				if (!fp) return;
+				setLanguageOverrideByFile((prev) => {
+					const next = { ...prev };
+					delete next[fp];
+					return next;
+				});
+				showToast("Syntax mode reset to auto-detect");
+			},
+		},
 		{ id: "mode-toggle", category: "VIEW", label: `Workbench: Switch to ${ideMode() === "cpp-ide" ? "Polyglot Studio" : "Dragon Kiln C++23 IDE"} Mode`, run: () => { const next = ideMode() === "cpp-ide" ? "polyglot" : "cpp-ide"; setIdeMode(next); if (next === "cpp-ide") { setShowSidebar(true); setSidebarTab("cpp"); } } },
 		{ id: "git-scm", category: "GIT", label: "Git: Open East Sea Git SCM Workbench", shortcut: "Ctrl+Shift+G", run: () => { setShowSidebar(true); setSidebarTab("git"); void refreshGitSummary(); } },
 		{ id: "diff-merge", category: "EDIT", label: "Diff: Open Mirror Tide Side-by-Side Diff Studio", shortcut: "Alt+D", run: () => setDiffModalOpen(true) },
@@ -1651,6 +1696,7 @@ export default function App() {
 		{ id: "shortcuts-modal", category: "HELP", label: "Help: View Keyboard Shortcuts", run: () => setShortcutsModalOpen(true) },
 		{ id: "docs-modal", category: "HELP", label: "Help: Search Documentation & Guide...", run: () => setDocsModalOpen(true) },
 		{ id: "about-modal", category: "HELP", label: "Help: About Longwang (龍王) & Author", run: () => setAboutModalOpen(true) },
+		{ id: "license-modal", category: "HELP", label: "Help: Manage Longwang License, HWID & Activation...", run: () => setLicenseModalOpen(true) },
 		{ id: "close-workspace", category: "FILE", label: "Workspace: Close Folder (Auto-Save & Remember Tabs)", run: () => void closeWorkspaceFolder() },
 		{ id: "updater-modal", category: "HELP", label: "Updates: Check for Longwang Updates...", run: () => setUpdaterModalOpen(true) },
 		{ id: "backdrop-still", category: "PALACE", label: "Backdrop: Still Mode / Next Still", run: handleStillButtonClick },
@@ -1738,6 +1784,7 @@ export default function App() {
 			items: [
 				{ id: "m-docs", label: "Documentation & Search Guide...", action: () => setDocsModalOpen(true) },
 				{ id: "m-keys", label: "Keyboard Shortcuts...", action: () => setShortcutsModalOpen(true) },
+				{ id: "m-license", label: "License & Activation...", action: () => setLicenseModalOpen(true) },
 				{ separator: true },
 				{ id: "m-updates", label: "Check for Updates...", action: () => setUpdaterModalOpen(true) },
 				{ id: "m-about", label: "About Longwang (龍王)...", action: () => setAboutModalOpen(true) },
@@ -1768,6 +1815,11 @@ export default function App() {
 			if (st.paused && st.currentFile && st.currentLine) {
 				setJumpTarget({ line: st.currentLine, col: 1, nonce: Date.now() });
 			}
+		});
+
+		const unsubLicense = onLicenseUpdated(({ snapshot, extensionsPayload }) => {
+			setLicenseSnapshot(snapshot);
+			applyExtPayload(extensionsPayload);
 		});
 
 		const unsubExternal = onExternalFileUpdated(({ filePath, content }) => {
@@ -1963,6 +2015,7 @@ export default function App() {
 			unsubDiag();
 			unsubUpdate();
 			unsubDbg();
+			unsubLicense();
 			unsubExternal();
 			unsubAi();
 			window.removeEventListener("keydown", onGlobalKey);
@@ -1979,9 +2032,10 @@ export default function App() {
 
 		setSplashStage("Resolving Themes, Extensions & Vault…");
 		setSplashProgress(65);
-		const [themeRes, extRes, vaultRes, threadsRes, acpStatusRes, acpArchRes, aiArchRes] = await Promise.all([
+		const [themeRes, extRes, licSnap, vaultRes, threadsRes, acpStatusRes, acpArchRes, aiArchRes] = await Promise.all([
 			hostRpc.themeList({ rootPath: startup.workspaceRoot }),
 			hostRpc.extList({ rootPath: startup.workspaceRoot }),
+			hostRpc.licenseGetStatus(),
 			hostRpc.aiGetCatalogAndVault(),
 			hostRpc.aiListThreads({ workspaceRoot: startup.workspaceRoot }),
 			hostRpc.acpGetStatus({}),
@@ -1994,6 +2048,7 @@ export default function App() {
 				providerId: "openai",
 			}),
 		]);
+		setLicenseSnapshot(licSnap);
 		setAiCatalog(vaultRes.catalog);
 		setAiCredentials(vaultRes.credentials);
 		setAiThreads(threadsRes.threads);
@@ -2046,7 +2101,7 @@ export default function App() {
 				visible={splashVisible()}
 				stage={splashStage()}
 				progress={splashProgress()}
-				version={updateResult()?.currentVersion ?? "0.4.0"}
+				version={updateResult()?.currentVersion ?? "0.5.0"}
 			/>
 
 			{/* Still-by-default & Cyclical Video/Still Dragon Palace Backdrop */}
@@ -2081,6 +2136,13 @@ export default function App() {
 					cppBuilding={cppBuilding()}
 					showCppBuild={!!cppInfo()?.hasCMake || activeIsCpp()}
 					maximized={maximized()}
+					licenseMode={licenseSnapshot()?.mode ?? "trial"}
+					trialDaysRemaining={licenseSnapshot()?.trialDaysRemaining ?? 60}
+					licenseExpired={
+						licenseSnapshot()?.status === "trial-expired" ||
+						licenseSnapshot()?.status === "expired"
+					}
+					onOpenLicenseModal={() => setLicenseModalOpen(true)}
 					onStillClick={handleStillButtonClick}
 					onVideoClick={handleVideoButtonClick}
 					onToggleRealmBar={() => setShowRealmBar((v) => !v)}
@@ -2172,6 +2234,8 @@ export default function App() {
 								setJumpTarget({ line, col: 1, nonce: Date.now() })
 							}
 							hasStudioSlot={hasSlot}
+							isPaidLicensed={isPaidLicensed()}
+							onOpenLicenseModal={() => setLicenseModalOpen(true)}
 							onRunInTerminal={async (command, cwd) => {
 								setShowTerminal(true);
 								setBottomTab("terminal");
@@ -3049,6 +3113,7 @@ export default function App() {
 										extensions={extensions()}
 										resolvedSnippets={extensionResolution().resolvedSnippets}
 										resolvedGrammars={extensionResolution().resolvedGrammars}
+										languageOverride={languageOverrideByFile()[tab().path] ?? null}
 										minimapEnabled={minimapExtEnabled() && minimapPref()}
 										breakpoints={breakpointsByFile()[tab().path] ?? []}
 										debugLine={activeDebugLineForCurrentTab()}
@@ -3151,6 +3216,18 @@ export default function App() {
 						</Show>
 					</div>
 					<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 shrink-0">
+						<Show when={licenseSnapshot()}>
+							{(lic) => (
+								<LicenseBadge
+									mode={lic().mode}
+									trialDaysRemaining={lic().trialDaysRemaining}
+									expired={lic().status === "trial-expired" || lic().status === "expired"}
+									variant="compact"
+									onClick={() => setLicenseModalOpen(true)}
+									title={`${lic().statusMessage} — Click to manage License`}
+								/>
+							)}
+						</Show>
 						<Show when={updateResult()?.updateAvailable}>
 							<button
 								type="button"
@@ -3166,7 +3243,7 @@ export default function App() {
 							class="hover:text-[var(--lw-jade)]"
 							title="Check for Updates"
 						>
-							v{updateResult()?.currentVersion ?? "0.4.0"}
+							v{updateResult()?.currentVersion ?? "0.5.0"}
 						</button>
 						<button
 							type="button"
@@ -3232,6 +3309,8 @@ export default function App() {
 				logs={extensionLogs()}
 				userExtDir={userExtDir()}
 				resolution={extensionResolution()}
+				isPaidLicensed={isPaidLicensed()}
+				onOpenLicenseModal={() => setLicenseModalOpen(true)}
 				onToggle={async (id, enabled) => {
 					const res = await hostRpc.extToggle({ id, enabled });
 					applyExtPayload(res);
@@ -3336,10 +3415,36 @@ export default function App() {
 
 			<AboutModal
 				open={aboutModalOpen()}
-				version={updateResult()?.currentVersion ?? "0.4.0"}
+				version={updateResult()?.currentVersion ?? "0.5.0"}
 				coreVersion={coreVersion()}
 				onOpenDocs={() => setDocsModalOpen(true)}
 				onClose={() => setAboutModalOpen(false)}
+			/>
+
+			<LicenseModal
+				open={licenseModalOpen()}
+				snapshot={licenseSnapshot()}
+				onActivate={async (input) => {
+					const res = await hostRpc.licenseActivate(input);
+					setLicenseSnapshot(res.result.snapshot);
+					applyExtPayload(res.extensionsPayload);
+					return res.result;
+				}}
+				onValidate={async () => {
+					const res = await hostRpc.licenseValidate();
+					setLicenseSnapshot(res.result.snapshot);
+					applyExtPayload(res.extensionsPayload);
+					return res.result;
+				}}
+				onRemove={async (password) => {
+					const res = await hostRpc.licenseRemove({ password });
+					setLicenseSnapshot(res.result.snapshot);
+					applyExtPayload(res.extensionsPayload);
+					return res.result;
+				}}
+				onRevealKey={() => hostRpc.licenseRevealKey()}
+				onToast={showToast}
+				onClose={() => setLicenseModalOpen(false)}
 			/>
 
 			<AiCredentialsModal

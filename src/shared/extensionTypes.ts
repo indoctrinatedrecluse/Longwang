@@ -15,6 +15,7 @@ export type ConflictResolutionStrategy =
 export interface ExtensionLicenseInfo {
 	tier: LicenseTier;
 	entitled: boolean;
+	requiresPaid?: boolean;
 	featureGate?: string;
 	licenseKeyHint?: string;
 }

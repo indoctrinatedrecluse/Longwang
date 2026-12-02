@@ -58,6 +58,15 @@ int main() {
     std::string decrypted = take_str(lw_dpapi_unprotect(cipher.c_str()));
     assert(decrypted == secret);
 
+    // 5. Win32 Registry read/write/delete & MachineGuid lookup
+    const char* testSubkey = "Software\\Longwang\\TestRegProbe";
+    assert(lw_reg_set_string(testSubkey, "ProbeVal", "DragonSeal050") == 0);
+    assert(take_str(lw_reg_get_string(testSubkey, "ProbeVal")) == "DragonSeal050");
+    assert(lw_reg_delete_value(testSubkey, "ProbeVal") == 0);
+    assert(take_str(lw_reg_get_string(testSubkey, "ProbeVal")).empty());
+    std::string mguid = take_str(lw_get_machine_guid());
+    assert(!mguid.empty());
+
     std::cout << "All longwang_core C++23 tests passed!\n";
     return 0;
 }
