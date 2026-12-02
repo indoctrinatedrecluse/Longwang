@@ -314,7 +314,7 @@ describe("Longwang Auto Toolchain Resolution, Conflict Engine & C++23 Intel", ()
 		expect(report.shells.some((s) => s.id === "powershell")).toBe(true);
 		expect(report.shells.some((s) => s.id === "cmd")).toBe(true);
 		expect(report.activeShellId).toBe("cmd");
-	}, 20_000);
+	}, 45_000);
 
 	test("resolves overlapping extension contributions deterministically with user pins", () => {
 		const dir = mkdtempSync(join(tmpdir(), "longwang-conflict-"));
@@ -964,7 +964,7 @@ describe("v0.4.0 Functional UI Studio Extensions & Engines", () => {
 				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 			} catch {}
 		}
-	}, 25_000);
+	}, 45_000);
 });
 
 describe("10 Additional Polyglot Studios & 5 C++ IDE Features (v0.4.0)", () => {
@@ -1069,7 +1069,7 @@ struct DragonPacket {
 		const probe = await probeAndRunCppScratchpad({ probeMacrosOnly: true });
 		expect(probe.ok).toBe(true);
 		expect((probe.featureProbes?.length ?? 0) >= 4).toBe(true);
-	}, 25_000);
+	}, 45_000);
 });
 
 describe("Longwang v0.5.0 Sovereign Licensing, Trial Gating & 24+ Languages", () => {

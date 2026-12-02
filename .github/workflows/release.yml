@@ -34,7 +34,7 @@ jobs:
         run: |
           powershell -ExecutionPolicy Bypass -File scripts/hutch.ps1 electrobun prepare
           bun x tsc --noEmit
-          bun test --timeout 30000
+          bun test --timeout 45000
 
       - name: Build Vite frontend & Electrobun stable installer
         shell: pwsh

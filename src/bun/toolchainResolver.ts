@@ -130,16 +130,29 @@ function resolveExecutable(
 	return null;
 }
 
+const versionCache = new Map<string, string>();
+let cachedBaseScan: {
+	at: number;
+	report: Omit<ToolchainResolutionReport, "activeCompilerId" | "activeShellId">;
+} | null = null;
+
 function probeVersion(exePath: string, args: string[]): string {
+	const cacheKey = `${exePath}|${args.join(" ")}`;
+	const cached = versionCache.get(cacheKey);
+	if (cached !== undefined) return cached;
 	try {
 		const res = Bun.spawnSync([exePath, ...args], {
 			stdout: "pipe",
 			stderr: "pipe",
+			timeout: 2500,
 		});
 		const combined = `${res.stdout.toString()}\n${res.stderr.toString()}`.trim();
 		const firstLine = combined.split(/\r?\n/).find((l) => l.trim().length > 0);
-		return firstLine ? firstLine.trim().slice(0, 90) : "detected";
+		const out = firstLine ? firstLine.trim().slice(0, 90) : "detected";
+		versionCache.set(cacheKey, out);
+		return out;
 	} catch {
+		versionCache.set(cacheKey, "detected");
 		return "detected";
 	}
 }
@@ -182,7 +195,29 @@ export function resolveGnuStdFlag(
 export function resolveToolchains(
 	preferredCompilerId?: string,
 	preferredShellId?: string,
+	forceRefresh = false,
 ): ToolchainResolutionReport {
+	const now = Date.now();
+	if (!forceRefresh && cachedBaseScan && now - cachedBaseScan.at < 60_000) {
+		const base = cachedBaseScan.report;
+		const activeCompilerId =
+			preferredCompilerId && base.compilers.some((c) => c.id === preferredCompilerId)
+				? preferredCompilerId
+				: (base.compilers[0]?.id ?? "none");
+		const activeShellId =
+			preferredShellId && base.shells.some((s) => s.id === preferredShellId)
+				? preferredShellId
+				: (base.shells.find((s) => s.id === "pwsh")?.id ??
+					base.shells.find((s) => s.id === "powershell")?.id ??
+					base.shells[0]?.id ??
+					"powershell");
+		return {
+			...base,
+			activeCompilerId,
+			activeShellId,
+		};
+	}
+
 	const vsPaths = findVsInstallPaths();
 	const vsExtraDirs: string[] = [];
 	for (const vs of vsPaths) {
@@ -456,11 +491,12 @@ export function resolveToolchains(
 				shells[0]?.id ??
 				"powershell");
 
-	return {
+	const baseReport: Omit<
+		ToolchainResolutionReport,
+		"activeCompilerId" | "activeShellId"
+	> = {
 		compilers,
-		activeCompilerId,
 		shells,
-		activeShellId,
 		cmakePath: cmake?.path ?? null,
 		ninjaPath: ninja?.path ?? null,
 		ctestPath: ctest?.path ?? null,
@@ -484,5 +520,13 @@ export function resolveToolchains(
 		dockerPath: docker?.path ?? null,
 		languageToolchains,
 		searchedPaths: [...vsExtraDirs, ...COMMON_TOOL_DIRS],
+	};
+
+	cachedBaseScan = { at: Date.now(), report: baseReport };
+
+	return {
+		...baseReport,
+		activeCompilerId,
+		activeShellId,
 	};
 }
