@@ -10,6 +10,7 @@ import type {
 } from "../shared/aiTypes";
 import type { CppRunConfig, CppRunConfigMode } from "../shared/ideTypes";
 import type {
+	ApiEnvironmentRecord,
 	ApiSavedRequest,
 	EditorBookmarkItem,
 	UserSnippetItem,
@@ -202,11 +203,79 @@ export class SqliteStore {
 				id TEXT PRIMARY KEY,
 				workspace_root TEXT NOT NULL,
 				name TEXT NOT NULL,
+				folder TEXT NOT NULL DEFAULT 'Default',
 				method TEXT NOT NULL,
 				url TEXT NOT NULL,
 				headers_json TEXT NOT NULL,
 				body TEXT NOT NULL,
+				query_params_json TEXT NOT NULL DEFAULT '[]',
+				auth_type TEXT NOT NULL DEFAULT 'none',
+				auth_config_json TEXT NOT NULL DEFAULT '{}',
+				body_mode TEXT NOT NULL DEFAULT 'json',
+				graphql_vars_json TEXT NOT NULL DEFAULT '{}',
+				test_script TEXT NOT NULL DEFAULT '',
 				updated_at INTEGER NOT NULL
+			);
+		`);
+		for (const colDef of [
+			"folder TEXT NOT NULL DEFAULT 'Default'",
+			"query_params_json TEXT NOT NULL DEFAULT '[]'",
+			"auth_type TEXT NOT NULL DEFAULT 'none'",
+			"auth_config_json TEXT NOT NULL DEFAULT '{}'",
+			"body_mode TEXT NOT NULL DEFAULT 'json'",
+			"graphql_vars_json TEXT NOT NULL DEFAULT '{}'",
+			"test_script TEXT NOT NULL DEFAULT ''",
+		]) {
+			try {
+				this.db.run(`ALTER TABLE api_saved_requests ADD COLUMN ${colDef};`);
+			} catch {
+				// column already exists
+			}
+		}
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS api_environments (
+				id TEXT PRIMARY KEY,
+				workspace_root TEXT NOT NULL,
+				name TEXT NOT NULL,
+				variables_json TEXT NOT NULL,
+				updated_at INTEGER NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS local_file_history (
+				id TEXT PRIMARY KEY,
+				file_path TEXT NOT NULL,
+				content TEXT NOT NULL,
+				byte_length INTEGER NOT NULL,
+				created_at INTEGER NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE INDEX IF NOT EXISTS idx_local_hist_file ON local_file_history(file_path, created_at DESC);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS ssh_profiles (
+				id TEXT PRIMARY KEY,
+				workspace_root TEXT NOT NULL,
+				name TEXT NOT NULL,
+				host TEXT NOT NULL,
+				port INTEGER NOT NULL DEFAULT 22,
+				username TEXT NOT NULL,
+				key_path TEXT NOT NULL DEFAULT '',
+				remote_dir TEXT NOT NULL DEFAULT '~',
+				updated_at INTEGER NOT NULL
+			);
+		`);
+		this.db.run(`
+			CREATE TABLE IF NOT EXISTS cron_jobs (
+				id TEXT PRIMARY KEY,
+				workspace_root TEXT NOT NULL,
+				name TEXT NOT NULL,
+				expression TEXT NOT NULL,
+				command TEXT NOT NULL,
+				enabled INTEGER NOT NULL DEFAULT 1,
+				last_run_at INTEGER,
+				last_status TEXT
 			);
 		`);
 		this.db.run(`
@@ -741,9 +810,16 @@ export class SqliteStore {
 	listApiRequests(workspaceRoot: string): ApiSavedRequest[] {
 		return this.db
 			.query(
-				`SELECT id, workspace_root as workspaceRoot, name, method, url,
-				        headers_json as headersJson, body, updated_at as updatedAt
-				 FROM api_saved_requests WHERE workspace_root = ? ORDER BY updated_at DESC`,
+				`SELECT id, workspace_root as workspaceRoot, name, folder, method, url,
+				        headers_json as headersJson, body,
+				        query_params_json as queryParamsJson,
+				        auth_type as authType,
+				        auth_config_json as authConfigJson,
+				        body_mode as bodyMode,
+				        graphql_vars_json as graphqlVarsJson,
+				        test_script as testScript,
+				        updated_at as updatedAt
+				 FROM api_saved_requests WHERE workspace_root = ? ORDER BY folder ASC, updated_at DESC`,
 			)
 			.all(workspaceRoot) as ApiSavedRequest[];
 	}
@@ -751,24 +827,41 @@ export class SqliteStore {
 	saveApiRequest(req: ApiSavedRequest): ApiSavedRequest[] {
 		this.db
 			.prepare(
-				`INSERT INTO api_saved_requests (id, workspace_root, name, method, url, headers_json, body, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO api_saved_requests (
+					id, workspace_root, name, folder, method, url, headers_json, body,
+					query_params_json, auth_type, auth_config_json, body_mode, graphql_vars_json, test_script, updated_at
+				 )
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(id) DO UPDATE SET
 				   name = excluded.name,
+				   folder = excluded.folder,
 				   method = excluded.method,
 				   url = excluded.url,
 				   headers_json = excluded.headers_json,
 				   body = excluded.body,
+				   query_params_json = excluded.query_params_json,
+				   auth_type = excluded.auth_type,
+				   auth_config_json = excluded.auth_config_json,
+				   body_mode = excluded.body_mode,
+				   graphql_vars_json = excluded.graphql_vars_json,
+				   test_script = excluded.test_script,
 				   updated_at = excluded.updated_at`,
 			)
 			.run(
 				req.id,
 				req.workspaceRoot,
 				req.name,
+				req.folder ?? "Default",
 				req.method,
 				req.url,
 				req.headersJson,
 				req.body,
+				req.queryParamsJson ?? "[]",
+				req.authType ?? "none",
+				req.authConfigJson ?? "{}",
+				req.bodyMode ?? "json",
+				req.graphqlVarsJson ?? "{}",
+				req.testScript ?? "",
 				req.updatedAt || Date.now(),
 			);
 		return this.listApiRequests(req.workspaceRoot);
@@ -779,6 +872,63 @@ export class SqliteStore {
 			.prepare("DELETE FROM api_saved_requests WHERE id = ? AND workspace_root = ?")
 			.run(id, workspaceRoot);
 		return this.listApiRequests(workspaceRoot);
+	}
+
+	listApiEnvironments(workspaceRoot: string): ApiEnvironmentRecord[] {
+		const rows = this.db
+			.query(
+				`SELECT id, workspace_root as workspaceRoot, name, variables_json as variablesJson, updated_at as updatedAt
+				 FROM api_environments WHERE workspace_root = ? ORDER BY name ASC`,
+			)
+			.all(workspaceRoot) as Array<{
+			id: string;
+			workspaceRoot: string;
+			name: string;
+			variablesJson: string;
+			updatedAt: number;
+		}>;
+		return rows.map((r) => {
+			let variables: ApiEnvironmentRecord["variables"] = [];
+			try {
+				variables = JSON.parse(r.variablesJson);
+			} catch {
+				variables = [];
+			}
+			return {
+				id: r.id,
+				workspaceRoot: r.workspaceRoot,
+				name: r.name,
+				variables,
+				updatedAt: r.updatedAt,
+			};
+		});
+	}
+
+	saveApiEnvironment(env: ApiEnvironmentRecord): ApiEnvironmentRecord[] {
+		this.db
+			.prepare(
+				`INSERT INTO api_environments (id, workspace_root, name, variables_json, updated_at)
+				 VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   name = excluded.name,
+				   variables_json = excluded.variables_json,
+				   updated_at = excluded.updated_at`,
+			)
+			.run(
+				env.id,
+				env.workspaceRoot,
+				env.name,
+				JSON.stringify(env.variables ?? []),
+				env.updatedAt || Date.now(),
+			);
+		return this.listApiEnvironments(env.workspaceRoot);
+	}
+
+	deleteApiEnvironment(workspaceRoot: string, id: string): ApiEnvironmentRecord[] {
+		this.db
+			.prepare("DELETE FROM api_environments WHERE id = ? AND workspace_root = ?")
+			.run(id, workspaceRoot);
+		return this.listApiEnvironments(workspaceRoot);
 	}
 
 	listCustomTasks(workspaceRoot: string): WorkspaceTaskItem[] {
@@ -903,6 +1053,164 @@ export class SqliteStore {
 			.prepare("DELETE FROM user_snippets WHERE id = ? AND workspace_root = ?")
 			.run(id, workspaceRoot);
 		return this.listUserSnippets(workspaceRoot);
+	}
+
+	saveLocalFileRevision(filePath: string, content: string): void {
+		const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+		this.db
+			.prepare(
+				`INSERT INTO local_file_history (id, file_path, content, byte_length, created_at)
+				 VALUES (?, ?, ?, ?, ?)`,
+			)
+			.run(id, filePath, content, Buffer.byteLength(content, "utf8"), Date.now());
+		this.db
+			.prepare(
+				`DELETE FROM local_file_history
+				 WHERE file_path = ? AND id NOT IN (
+				   SELECT id FROM local_file_history WHERE file_path = ? ORDER BY created_at DESC LIMIT 30
+				 )`,
+			)
+			.run(filePath, filePath);
+	}
+
+	listLocalFileRevisions(filePath: string): Array<{
+		id: string;
+		filePath: string;
+		content: string;
+		byteLength: number;
+		createdAt: number;
+	}> {
+		return this.db
+			.query(
+				`SELECT id, file_path as filePath, content, byte_length as byteLength, created_at as createdAt
+				 FROM local_file_history WHERE file_path = ? ORDER BY created_at DESC LIMIT 30`,
+			)
+			.all(filePath) as Array<{
+			id: string;
+			filePath: string;
+			content: string;
+			byteLength: number;
+			createdAt: number;
+		}>;
+	}
+
+	listSshProfiles(workspaceRoot: string): Array<{
+		id: string;
+		workspaceRoot: string;
+		name: string;
+		host: string;
+		port: number;
+		username: string;
+		keyPath: string;
+		remoteDir: string;
+		updatedAt: number;
+	}> {
+		return this.db
+			.query(
+				`SELECT id, workspace_root as workspaceRoot, name, host, port, username,
+				        key_path as keyPath, remote_dir as remoteDir, updated_at as updatedAt
+				 FROM ssh_profiles WHERE workspace_root = ? ORDER BY name ASC`,
+			)
+			.all(workspaceRoot) as any[];
+	}
+
+	saveSshProfile(p: {
+		id: string;
+		workspaceRoot: string;
+		name: string;
+		host: string;
+		port: number;
+		username: string;
+		keyPath: string;
+		remoteDir: string;
+	}) {
+		this.db
+			.prepare(
+				`INSERT INTO ssh_profiles (id, workspace_root, name, host, port, username, key_path, remote_dir, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   name = excluded.name, host = excluded.host, port = excluded.port,
+				   username = excluded.username, key_path = excluded.key_path,
+				   remote_dir = excluded.remote_dir, updated_at = excluded.updated_at`,
+			)
+			.run(
+				p.id,
+				p.workspaceRoot,
+				p.name,
+				p.host,
+				p.port || 22,
+				p.username,
+				p.keyPath || "",
+				p.remoteDir || "~",
+				Date.now(),
+			);
+		return this.listSshProfiles(p.workspaceRoot);
+	}
+
+	deleteSshProfile(workspaceRoot: string, id: string) {
+		this.db
+			.prepare("DELETE FROM ssh_profiles WHERE id = ? AND workspace_root = ?")
+			.run(id, workspaceRoot);
+		return this.listSshProfiles(workspaceRoot);
+	}
+
+	listCronJobs(workspaceRoot: string): Array<{
+		id: string;
+		workspaceRoot: string;
+		name: string;
+		expression: string;
+		command: string;
+		enabled: boolean;
+		lastRunAt: number | null;
+		lastStatus: string | null;
+	}> {
+		const rows = this.db
+			.query(
+				`SELECT id, workspace_root as workspaceRoot, name, expression, command,
+				        enabled, last_run_at as lastRunAt, last_status as lastStatus
+				 FROM cron_jobs WHERE workspace_root = ? ORDER BY name ASC`,
+			)
+			.all(workspaceRoot) as any[];
+		return rows.map((r) => ({ ...r, enabled: Boolean(r.enabled) }));
+	}
+
+	saveCronJob(job: {
+		id: string;
+		workspaceRoot: string;
+		name: string;
+		expression: string;
+		command: string;
+		enabled: boolean;
+		lastRunAt?: number | null;
+		lastStatus?: string | null;
+	}) {
+		this.db
+			.prepare(
+				`INSERT INTO cron_jobs (id, workspace_root, name, expression, command, enabled, last_run_at, last_status)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   name = excluded.name, expression = excluded.expression, command = excluded.command,
+				   enabled = excluded.enabled, last_run_at = COALESCE(excluded.last_run_at, cron_jobs.last_run_at),
+				   last_status = COALESCE(excluded.last_status, cron_jobs.last_status)`,
+			)
+			.run(
+				job.id,
+				job.workspaceRoot,
+				job.name,
+				job.expression,
+				job.command,
+				job.enabled ? 1 : 0,
+				job.lastRunAt ?? null,
+				job.lastStatus ?? null,
+			);
+		return this.listCronJobs(job.workspaceRoot);
+	}
+
+	deleteCronJob(workspaceRoot: string, id: string) {
+		this.db
+			.prepare("DELETE FROM cron_jobs WHERE id = ? AND workspace_root = ?")
+			.run(id, workspaceRoot);
+		return this.listCronJobs(workspaceRoot);
 	}
 
 	close(): void {

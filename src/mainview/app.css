@@ -706,3 +706,31 @@ dialog[open] {
     0 0 6px rgba(225, 29, 72, 0.35),
     inset 0 1px 0 rgba(255, 243, 199, 0.35);
 }
+
+/* v0.6.0 Editor QoL: Bracket Pair Colorization, Indent Guides, Color Swatches & Sticky Scroll */
+.lw-bracket-0 { color: #2dd4bf !important; font-weight: 600; }
+.lw-bracket-1 { color: #f59e0b !important; font-weight: 600; }
+.lw-bracket-2 { color: #38bdf8 !important; font-weight: 600; }
+.lw-bracket-3 { color: #e879f9 !important; font-weight: 600; }
+
+.lw-indent-guide-tab {
+  box-shadow: inset 1px 0 0 rgba(148, 163, 184, 0.16);
+}
+
+.lw-color-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  margin-right: 4px;
+  vertical-align: middle;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+.lw-sticky-scroll {
+  background: color-mix(in srgb, var(--lw-bg-panel) 92%, var(--lw-bg-void));
+  border-bottom: 1px solid var(--lw-border);
+  backdrop-filter: blur(8px);
+}

@@ -26,6 +26,7 @@ export function AssistantMessageBubble(props: {
 	isLiveStreaming?: boolean;
 	liveToolCalls?: AiToolCallRecord[];
 	onInsertCode?: (code: string) => void;
+	onApplyDiff?: (code: string) => void;
 }) {
 	const [reasoningOpen, setReasoningOpen] = createSignal<boolean>(Boolean(props.isLiveStreaming));
 	// Requirement: Write & Command Call Summary MUST be minimized by default at the end of a query run.
@@ -49,7 +50,9 @@ export function AssistantMessageBubble(props: {
 						? "Antigravity ACP"
 						: props.message.model || "Longwang Oracle"}
 				</span>
-				<span>{new Date(props.message.createdAt).toLocaleTimeString()}</span>
+				<span>
+					~{Math.max(1, Math.round(((props.message.content?.length ?? 0) + (props.message.reasoning?.length ?? 0)) / 4))} tok · {new Date(props.message.createdAt).toLocaleTimeString()}
+				</span>
 			</div>
 
 			<Show when={(props.message.reasoning ?? "").trim().length > 0}>
@@ -109,6 +112,7 @@ export function AssistantMessageBubble(props: {
 				<MarkdownView
 					markdown={props.message.content}
 					onInsertCode={props.onInsertCode}
+					onApplyDiff={props.onApplyDiff}
 				/>
 			</Show>
 

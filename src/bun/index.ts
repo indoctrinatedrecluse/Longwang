@@ -41,6 +41,29 @@ import { CppDebuggerManager } from "./cppDebugger";
 import { getCppCompletions, getCppHoverMarkdown } from "./cppLanguageIntel";
 import { ExtensionManager } from "./extensionManager";
 import {
+	envVariablesToRecord,
+	executeStudioApiRequest,
+	exportPostmanCollection,
+	importPostmanOrOpenApi,
+	runApiCollection,
+} from "./apiStudioEngine";
+import {
+	inspectCppPackages,
+	runCppWithSanitizer,
+	scanCppModuleGraph,
+	unwindCppTemplateErrors,
+	writeDotClangTidy,
+} from "./cppProEngines";
+import { listDetectedLspServers } from "./lspBridge";
+import {
+	auditWorkspaceDependencies,
+	computeNextCronRuns,
+	formatDocumentByLanguage,
+	getGhCommunitySnapshot,
+	runSshRemoteCommand,
+	tailAndParseLogFile,
+} from "./polyglotProEngines";
+import {
 	getGitRepoSummary,
 	gitCommit,
 	gitShowFileHead,
@@ -48,7 +71,6 @@ import {
 	gitUnstageFile,
 } from "./gitClient";
 import { LspManager } from "./lspClient";
-import { executeApiHttpRequest } from "./studioApiClient";
 import { discoverWorkspaceBinaries, inspectBinaryFile } from "./studioBinaryInspector";
 import { inspectCmakeAndDependencies, generateStarterCmakePresets, runCmakePresetOrPkgAction } from "./studioCmakeDeps";
 import { computeFileMetrics, getGitBlameForFile, scanWorkspaceTodoRadar } from "./studioCodeLens";
@@ -352,6 +374,7 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 					if (!saved) {
 						writeFileSync(path, fullText, "utf8");
 					}
+					store.saveLocalFileRevision(path, fullText);
 					return { ok: true, stats: pt.stats() };
 				} catch (err) {
 					return {
@@ -1302,8 +1325,69 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 			studioApiDelete: ({ rootPath, id }) => {
 				return { requests: store.deleteApiRequest(rootPath || workspaceRoot || process.cwd(), id) };
 			},
-			studioApiExecute: (params) => {
-				return executeApiHttpRequest(params);
+			studioApiExecute: async (params) => {
+				const root = params.rootPath || workspaceRoot || process.cwd();
+				let envVars: Record<string, string> = {};
+				const envs = params.envId ? store.listApiEnvironments(root) : [];
+				const activeEnv = envs.find((e) => e.id === params.envId);
+				if (activeEnv) {
+					envVars = envVariablesToRecord(activeEnv.variables);
+				}
+				const resp = await executeStudioApiRequest({
+					...params,
+					envVars,
+				});
+				if (activeEnv && resp.updatedEnvVars) {
+					const updatedList = [...activeEnv.variables];
+					for (const [k, v] of Object.entries(resp.updatedEnvVars)) {
+						const existing = updatedList.find((x) => x.key === k);
+						if (existing) existing.value = v;
+						else updatedList.push({ key: k, value: v, enabled: true });
+					}
+					store.saveApiEnvironment({ ...activeEnv, variables: updatedList, updatedAt: Date.now() });
+				}
+				return resp;
+			},
+			studioApiEnvList: ({ rootPath }) => {
+				return { environments: store.listApiEnvironments(rootPath || workspaceRoot || process.cwd()) };
+			},
+			studioApiEnvSave: ({ environment }) => {
+				return { environments: store.saveApiEnvironment(environment) };
+			},
+			studioApiEnvDelete: ({ rootPath, id }) => {
+				return {
+					environments: store.deleteApiEnvironment(rootPath || workspaceRoot || process.cwd(), id),
+				};
+			},
+			studioApiImport: ({ rootPath, rawText }) => {
+				const root = rootPath || workspaceRoot || process.cwd();
+				try {
+					const parsed = importPostmanOrOpenApi(rawText, root);
+					let requests = store.listApiRequests(root);
+					for (const item of parsed) {
+						requests = store.saveApiRequest(item);
+					}
+					return { requests, importedCount: parsed.length };
+				} catch (err) {
+					return {
+						requests: store.listApiRequests(root),
+						importedCount: 0,
+						error: err instanceof Error ? err.message : String(err),
+					};
+				}
+			},
+			studioApiExportPostman: ({ rootPath, collectionName }) => {
+				const root = rootPath || workspaceRoot || process.cwd();
+				const reqs = store.listApiRequests(root);
+				return { json: exportPostmanCollection(collectionName || "Longwang API Collection", reqs) };
+			},
+			studioApiRunCollection: async ({ rootPath, folder, envId }) => {
+				const root = rootPath || workspaceRoot || process.cwd();
+				const allReqs = store.listApiRequests(root);
+				const subset = folder ? allReqs.filter((r) => (r.folder || "Default") === folder) : allReqs;
+				const activeEnv = envId ? store.listApiEnvironments(root).find((e) => e.id === envId) : undefined;
+				const envVars = envVariablesToRecord(activeEnv?.variables);
+				return runApiCollection({ requests: subset, envVars });
 			},
 			studioDbList: ({ rootPath }) => {
 				return {
@@ -1451,6 +1535,63 @@ const rpc = defineElectrobunRPC<LongwangRPCSchema, "bun">("bun", {
 			},
 			licenseRevealKey: () => {
 				return licenseManager.revealLicenseKey();
+			},
+			cppRunSanitizer: (params) => {
+				return runCppWithSanitizer(params);
+			},
+			cppScanModules: ({ rootPath }) => {
+				return { edges: scanCppModuleGraph(rootPath || workspaceRoot || process.cwd()) };
+			},
+			cppUnwindTemplates: ({ rawStderr }) => {
+				return { chains: unwindCppTemplateErrors(rawStderr) };
+			},
+			cppInspectPackages: ({ rootPath }) => {
+				return inspectCppPackages(rootPath || workspaceRoot || process.cwd());
+			},
+			cppWriteClangTidy: ({ rootPath, preset }) => {
+				return { path: writeDotClangTidy(rootPath || workspaceRoot || process.cwd(), preset) };
+			},
+			studioLspServers: () => {
+				return { servers: listDetectedLspServers() };
+			},
+			studioFormatDocument: ({ filePath, text, rootPath }) => {
+				return formatDocumentByLanguage(filePath, text, rootPath || workspaceRoot || undefined);
+			},
+			studioFileHistoryList: ({ filePath }) => {
+				return { revisions: store.listLocalFileRevisions(filePath) };
+			},
+			studioLogTail: ({ filePath, maxLines, levelFilter }) => {
+				return tailAndParseLogFile(filePath, maxLines, levelFilter);
+			},
+			studioDepsAudit: ({ rootPath }) => {
+				return auditWorkspaceDependencies(rootPath || workspaceRoot || process.cwd());
+			},
+			studioGhCommunitySnapshot: ({ rootPath }) => {
+				return getGhCommunitySnapshot(rootPath || workspaceRoot || process.cwd());
+			},
+			studioSshList: ({ rootPath }) => {
+				return { profiles: store.listSshProfiles(rootPath || workspaceRoot || process.cwd()) };
+			},
+			studioSshSave: ({ profile }) => {
+				return { profiles: store.saveSshProfile(profile) };
+			},
+			studioSshDelete: ({ rootPath, id }) => {
+				return { profiles: store.deleteSshProfile(rootPath || workspaceRoot || process.cwd(), id) };
+			},
+			studioSshRun: (params) => {
+				return runSshRemoteCommand(params);
+			},
+			studioCronList: ({ rootPath }) => {
+				return { jobs: store.listCronJobs(rootPath || workspaceRoot || process.cwd()) };
+			},
+			studioCronSave: ({ job }) => {
+				return { jobs: store.saveCronJob(job) };
+			},
+			studioCronDelete: ({ rootPath, id }) => {
+				return { jobs: store.deleteCronJob(rootPath || workspaceRoot || process.cwd(), id) };
+			},
+			studioCronPreview: ({ expression }) => {
+				return { nextRuns: computeNextCronRuns(expression, 8) };
 			},
 		},
 	},

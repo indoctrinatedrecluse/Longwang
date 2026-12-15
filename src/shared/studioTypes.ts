@@ -187,17 +187,45 @@ export interface ProfilerResult {
 }
 
 // ---------------------------------------------------------------------------
-// REST / API Scratchpad
+// Postman / Insomnia Grade API Studio
 // ---------------------------------------------------------------------------
 export interface ApiSavedRequest {
 	id: string;
 	workspaceRoot: string;
 	name: string;
+	folder?: string;
 	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
 	url: string;
 	headersJson: string;
 	body: string;
+	queryParamsJson?: string;
+	authType?: "none" | "bearer" | "basic" | "apikey";
+	authConfigJson?: string;
+	bodyMode?: "none" | "json" | "raw" | "urlencoded" | "graphql";
+	graphqlVarsJson?: string;
+	testScript?: string;
 	updatedAt: number;
+}
+
+export interface ApiEnvVariable {
+	key: string;
+	value: string;
+	secret?: boolean;
+	enabled: boolean;
+}
+
+export interface ApiEnvironmentRecord {
+	id: string;
+	workspaceRoot: string;
+	name: string;
+	variables: ApiEnvVariable[];
+	updatedAt: number;
+}
+
+export interface ApiTestAssertionResult {
+	name: string;
+	passed: boolean;
+	message?: string;
 }
 
 export interface ApiHttpResponse {
@@ -209,7 +237,26 @@ export interface ApiHttpResponse {
 	headers: Record<string, string>;
 	body: string;
 	contentType: string;
+	resolvedUrl?: string;
+	testResults?: ApiTestAssertionResult[];
+	updatedEnvVars?: Record<string, string>;
 	error?: string;
+}
+
+export interface ApiCollectionRunResult {
+	total: number;
+	passed: number;
+	failed: number;
+	items: Array<{
+		id: string;
+		name: string;
+		method: string;
+		status: number;
+		elapsedMs: number;
+		ok: boolean;
+		testResults: ApiTestAssertionResult[];
+		error?: string;
+	}>;
 }
 
 // ---------------------------------------------------------------------------

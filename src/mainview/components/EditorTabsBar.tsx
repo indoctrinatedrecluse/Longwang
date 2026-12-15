@@ -4,12 +4,15 @@ import {
 	ChevronDown,
 	ChevronLeft,
 	ChevronRight,
+	Columns2,
 	Copy,
 	FolderOpen,
 	GitCompare,
 	Layers,
 	Pin,
 	PinOff,
+	RotateCcw,
+	Rows2,
 	X,
 } from "lucide-solid";
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js";
@@ -43,6 +46,11 @@ export interface EditorTabsBarProps {
 	onGoBack: () => void;
 	onGoForward: () => void;
 	onJumpLine: (line: number) => void;
+	splitMode?: "none" | "vertical" | "horizontal";
+	onSplitEditor?: (mode: "none" | "vertical" | "horizontal") => void;
+	onOpenInSplit?: (path: string) => void;
+	canReopenClosed?: boolean;
+	onReopenClosed?: () => void;
 	rightControls?: JSX.Element;
 }
 
@@ -375,7 +383,45 @@ export default function EditorTabsBar(props: EditorTabsBarProps) {
 				</Show>
 				</div>
 
-				{/* Right Ribbon Controls (Minimap, Diff, Polyglot, C++ Buttons) */}
+				{/* Right Ribbon Controls (Split View, Minimap, Diff, Polyglot, C++ Buttons) */}
+				<Show when={props.onSplitEditor}>
+					<div class="flex items-center gap-0.5 px-1.5 border-l border-[var(--lw-border)]/50 shrink-0">
+						<button
+							type="button"
+							title="Split Editor Right (Side-by-Side)"
+							onClick={() =>
+								props.onSplitEditor?.(
+									props.splitMode === "vertical" ? "none" : "vertical",
+								)
+							}
+							class="p-1 rounded hover:bg-white/10 transition-colors"
+							classList={{
+								"text-[var(--lw-jade)] bg-[var(--lw-jade)]/15":
+									props.splitMode === "vertical",
+								"text-[var(--lw-muted)]": props.splitMode !== "vertical",
+							}}
+						>
+							<Columns2 class="w-3.5 h-3.5" />
+						</button>
+						<button
+							type="button"
+							title="Split Editor Down (Top / Bottom)"
+							onClick={() =>
+								props.onSplitEditor?.(
+									props.splitMode === "horizontal" ? "none" : "horizontal",
+								)
+							}
+							class="p-1 rounded hover:bg-white/10 transition-colors"
+							classList={{
+								"text-[var(--lw-jade)] bg-[var(--lw-jade)]/15":
+									props.splitMode === "horizontal",
+								"text-[var(--lw-muted)]": props.splitMode !== "horizontal",
+							}}
+						>
+							<Rows2 class="w-3.5 h-3.5" />
+						</button>
+					</div>
+				</Show>
 				<Show when={props.rightControls}>{props.rightControls}</Show>
 			</div>
 
@@ -550,6 +596,32 @@ export default function EditorTabsBar(props: EditorTabsBarProps) {
 							<GitCompare class="w-3.5 h-3.5" />
 							<span>Compare in Diff Studio</span>
 						</button>
+						<Show when={props.onOpenInSplit}>
+							<button
+								type="button"
+								onClick={() => {
+									props.onOpenInSplit?.(ct().path);
+									setContextMenu(null);
+								}}
+								class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] flex items-center gap-2"
+							>
+								<Columns2 class="w-3.5 h-3.5 text-[var(--lw-jade)]" />
+								<span>Open to Side (Split Pane)</span>
+							</button>
+						</Show>
+						<Show when={props.canReopenClosed && props.onReopenClosed}>
+							<button
+								type="button"
+								onClick={() => {
+									props.onReopenClosed?.();
+									setContextMenu(null);
+								}}
+								class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] flex items-center gap-2"
+							>
+								<RotateCcw class="w-3.5 h-3.5 text-[var(--lw-amber)]" />
+								<span>Reopen Closed Tab (Ctrl+Shift+T)</span>
+							</button>
+						</Show>
 					</div>
 				)}
 			</Show>

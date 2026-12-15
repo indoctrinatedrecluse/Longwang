@@ -176,7 +176,22 @@ export default function App() {
 	const [minimapPref, setMinimapPref] = createSignal(true);
 	const [diffModalOpen, setDiffModalOpen] = createSignal(false);
 	const [gitSummary, setGitSummary] = createSignal<GitRepoSummary | null>(null);
-	const [bottomTab, setBottomTab] = createSignal<"terminal" | "problems" | "runner">("terminal");
+	const [bottomTab, setBottomTab] = createSignal<
+		"terminal" | "problems" | "runner" | "output" | "debug-console"
+	>("terminal");
+	const [outputLines, setOutputLines] = createSignal<string[]>([]);
+	const [debugConsoleLines, setDebugConsoleLines] = createSignal<string[]>([]);
+	const appendOutput = (line: string) =>
+		setOutputLines((prev) => [...prev.slice(-249), `[${new Date().toLocaleTimeString()}] ${line}`]);
+	const [splitMode, setSplitMode] = createSignal<"none" | "vertical" | "horizontal">("none");
+	const [splitActivePath, setSplitActivePath] = createSignal<string | null>(null);
+	const [closedTabsStack, setClosedTabsStack] = createSignal<string[]>([]);
+	const [zenMode, setZenMode] = createSignal(false);
+	const [showWhitespace, setShowWhitespace] = createSignal(false);
+	const [indentSize, setIndentSize] = createSignal(4);
+	const [indentWithTabs, setIndentWithTabs] = createSignal(false);
+	const [stickyScroll, setStickyScroll] = createSignal(true);
+	const [aiDiffDraft, setAiDiffDraft] = createSignal<string | null>(null);
 	const [polyglotRunResult, setPolyglotRunResult] = createSignal<PolyglotRunResult | null>(null);
 	const [polyglotRunning, setPolyglotRunning] = createSignal(false);
 	const [breakpointsByFile, setBreakpointsByFile] = createSignal<Record<string, number[]>>({});
@@ -221,7 +236,7 @@ export default function App() {
 	const [previewTheme, setPreviewTheme] = createSignal<LongwangTheme | null>(null);
 	const [themesDir, setThemesDir] = createSignal("");
 
-	const [cursorPos, setCursorPos] = createSignal({ line: 1, col: 1, sel: 0 });
+	const [cursorPos, setCursorPos] = createSignal({ line: 1, col: 1, sel: 0, cursors: 1 });
 	const [jumpTarget, setJumpTarget] = createSignal<{
 		line: number;
 		col: number;
@@ -880,10 +895,19 @@ export default function App() {
 		}
 	}
 
+	async function reopenClosedTab() {
+		const stack = closedTabsStack();
+		if (stack.length === 0) return;
+		const last = stack[stack.length - 1];
+		setClosedTabsStack(stack.slice(0, -1));
+		await openFile(last);
+	}
+
 	async function closeTab(path: string) {
 		const current = tabs();
 		const idx = current.findIndex((t) => t.path === path);
 		if (idx === -1) return;
+		setClosedTabsStack((prev) => [...prev.slice(-19), path]);
 		const nextTabs = current.filter((t) => t.path !== path);
 		loro.remove(path);
 
@@ -891,6 +915,9 @@ export default function App() {
 		if (nextActive === path) {
 			const fallback = nextTabs[Math.min(idx, nextTabs.length - 1)] ?? null;
 			nextActive = fallback ? fallback.path : null;
+		}
+		if (splitActivePath() === path) {
+			setSplitActivePath(nextActive);
 		}
 		setTabs(nextTabs);
 		setActivePath(nextActive);
@@ -1622,6 +1649,10 @@ export default function App() {
 					"open-studio-env-studio": "env-studio",
 					"open-studio-port-process": "port-process",
 					"open-studio-docker-studio": "docker-studio",
+					"open-studio-cpp-diagnostics": "cpp-diagnostics",
+					"open-studio-diagram-shader": "diagram-shader",
+					"open-studio-infra-ops": "infra-ops",
+					"open-studio-timeline-audit": "timeline-audit",
 				};
 				if (studioMap[cmd.id]) {
 					setShowSidebar(true);
@@ -1703,6 +1734,21 @@ export default function App() {
 		{ id: "backdrop-video", category: "PALACE", label: "Backdrop: Video Mode / Next Video", run: handleVideoButtonClick },
 		{ id: "terminal", category: "VIEW", label: "View: Toggle Four Seas ConPTY Terminal", shortcut: "Ctrl+`", run: () => setShowTerminal((v) => !v) },
 		{ id: "sidebar", category: "VIEW", label: "View: Toggle Sidebar Drawer", shortcut: "Ctrl+B", run: () => setShowSidebar((v) => !v) },
+		{ id: "split-vertical", category: "VIEW", label: "View: Split Editor Right (Side-by-Side)", shortcut: "Ctrl+\\", run: () => { setSplitMode((m) => (m === "vertical" ? "none" : "vertical")); if (!splitActivePath()) setSplitActivePath(activePath()); } },
+		{ id: "split-horizontal", category: "VIEW", label: "View: Split Editor Down (Top/Bottom)", run: () => { setSplitMode((m) => (m === "horizontal" ? "none" : "horizontal")); if (!splitActivePath()) setSplitActivePath(activePath()); } },
+		{ id: "zen-mode", category: "VIEW", label: "View: Toggle Zen / Focus Mode", shortcut: "F11", run: () => setZenMode((v) => !v) },
+		{ id: "reopen-closed-tab", category: "FILE", label: "File: Reopen Closed Tab", shortcut: "Ctrl+Shift+T", run: () => void reopenClosedTab() },
+		{ id: "format-document", category: "EDIT", label: "Edit: Format Active Document", shortcut: "Shift+Alt+F", run: async () => {
+			const tab = activeTab();
+			if (!tab) return;
+			const res = await hostRpc.studioFormatDocument({ filePath: tab.path, text: tab.text, rootPath: workspaceRoot() });
+			if (res.changed) {
+				applyExternalTextToActive(res.formatted);
+				showToast(`Formatted with ${res.formatterUsed}`);
+			} else {
+				showToast(res.formatterUsed === "none" ? "No formatter detected for this file type" : "Already formatted");
+			}
+		} },
 	]);
 
 	const appMenus = createMemo<AppMenuGroup[]>(() => [
@@ -1930,6 +1976,25 @@ export default function App() {
 				setShowSidebar(true);
 				setSidebarTab("git");
 				void refreshGitSummary();
+			} else if (e.key === "F11" || (e.ctrlKey && e.altKey && key === "z")) {
+				e.preventDefault();
+				setZenMode((v) => !v);
+			} else if (e.altKey && key === "z") {
+				e.preventDefault();
+				setWordWrap((w) => !w);
+			} else if (e.ctrlKey && key === "\\") {
+				e.preventDefault();
+				setSplitMode((m) => (m === "none" ? "vertical" : "none"));
+				if (!splitActivePath()) setSplitActivePath(activePath());
+			} else if (e.ctrlKey && e.shiftKey && key === "t") {
+				e.preventDefault();
+				void reopenClosedTab();
+			} else if (e.ctrlKey && (key === "=" || key === "+")) {
+				e.preventDefault();
+				setFontSize((s) => Math.min(24, s + 1));
+			} else if (e.ctrlKey && key === "-") {
+				e.preventDefault();
+				setFontSize((s) => Math.max(10, s - 1));
 			} else if (e.altKey && key === "m") {
 				e.preventDefault();
 				setMinimapPref((v) => !v);
@@ -2111,7 +2176,7 @@ export default function App() {
 				visible={splashVisible()}
 				stage={splashStage()}
 				progress={splashProgress()}
-				version={updateResult()?.currentVersion ?? "0.5.1"}
+				version={updateResult()?.currentVersion ?? "0.6.0"}
 			/>
 
 			{/* Still-by-default & Cyclical Video/Still Dragon Palace Backdrop */}
@@ -2745,6 +2810,10 @@ export default function App() {
 								);
 								showToast(`Inserted snippet into ${tab.name}`);
 							}}
+							onApplyDiffAiCode={(code) => {
+								setAiDiffDraft(code);
+								setDiffModalOpen(true);
+							}}
 							inlineAiEnabled={inlineAiEnabled()}
 							onToggleInlineAi={(enabled, pid, mid) => {
 								setInlineAiEnabled(enabled);
@@ -2816,6 +2885,19 @@ export default function App() {
 							onGoBack={() => void goBackHistory()}
 							onGoForward={() => void goForwardHistory()}
 							onJumpLine={(line) => setJumpTarget({ line, col: 1, nonce: Date.now() })}
+							splitMode={splitMode()}
+							onSplitEditor={(mode) => {
+								setSplitMode(mode);
+								if (mode !== "none" && !splitActivePath()) {
+									setSplitActivePath(activePath());
+								}
+							}}
+							onOpenInSplit={(p) => {
+								setSplitActivePath(p);
+								if (splitMode() === "none") setSplitMode("vertical");
+							}}
+							canReopenClosed={closedTabsStack().length > 0}
+							onReopenClosed={() => void reopenClosedTab()}
 							rightControls={
 								<div class="flex flex-wrap items-center gap-1 px-2 py-1 border-l border-[var(--lw-border)] min-w-0">
 									<Show when={minimapExtEnabled()}>
@@ -3112,35 +3194,122 @@ export default function App() {
 									</div>
 								}
 							>
-								{(tab) => (
-									<CodeMirrorPane
-										filePath={tab().path}
-										initialText={tab().text}
-										externalVersion={tab().externalVersion}
-										externalText={tab().text}
-										diagnostics={diagnosticsMap()[tab().path] ?? []}
-										activeTheme={activeTheme()}
-										extensions={extensions()}
-										resolvedSnippets={extensionResolution().resolvedSnippets}
-										resolvedGrammars={extensionResolution().resolvedGrammars}
-										languageOverride={languageOverrideByFile()[tab().path] ?? null}
-										minimapEnabled={minimapExtEnabled() && minimapPref()}
-										breakpoints={breakpointsByFile()[tab().path] ?? []}
-										debugLine={activeDebugLineForCurrentTab()}
-										wordWrap={wordWrap()}
-										fontSize={fontSize()}
-										inlineAiEnabled={inlineAiEnabled()}
-										jumpToLine={jumpTarget()}
-										onBufferChange={handleBufferChange}
-										onCursorChange={(line, col, sel) =>
-											setCursorPos({ line, col, sel })
-										}
-										onSaveRequest={() => void saveActiveFile()}
-										onGoToDefinition={(sym) => void handleGoToDefinition(sym)}
-										onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
-										onRequestInlineCompletion={handleRequestInlineCompletion}
-									/>
-								)}
+								{(tab) => {
+									const splitTab = () =>
+										tabs().find((t) => t.path === (splitActivePath() || tab().path)) ?? tab();
+									return (
+										<div
+											class={`h-full w-full flex min-h-0 min-w-0 ${
+												splitMode() === "horizontal" ? "flex-col" : "flex-row"
+											}`}
+										>
+											<div class="flex-1 min-w-0 min-h-0 relative">
+												<CodeMirrorPane
+													filePath={tab().path}
+													initialText={tab().text}
+													externalVersion={tab().externalVersion}
+													externalText={tab().text}
+													diagnostics={diagnosticsMap()[tab().path] ?? []}
+													activeTheme={activeTheme()}
+													extensions={extensions()}
+													resolvedSnippets={extensionResolution().resolvedSnippets}
+													resolvedGrammars={extensionResolution().resolvedGrammars}
+													languageOverride={languageOverrideByFile()[tab().path] ?? null}
+													minimapEnabled={minimapExtEnabled() && minimapPref()}
+													breakpoints={breakpointsByFile()[tab().path] ?? []}
+													debugLine={activeDebugLineForCurrentTab()}
+													wordWrap={wordWrap()}
+													fontSize={fontSize()}
+													showWhitespace={showWhitespace()}
+													indentSize={indentSize()}
+													indentWithTabs={indentWithTabs()}
+													stickyScroll={stickyScroll()}
+													symbols={cppOutline()?.symbols ?? []}
+													inlineAiEnabled={inlineAiEnabled()}
+													jumpToLine={jumpTarget()}
+													onBufferChange={handleBufferChange}
+													onCursorChange={(line, col, sel, cursors = 1) =>
+														setCursorPos({ line, col, sel, cursors })
+													}
+													onSaveRequest={() => void saveActiveFile()}
+													onGoToDefinition={(sym) => void handleGoToDefinition(sym)}
+													onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
+													onRequestInlineCompletion={handleRequestInlineCompletion}
+												/>
+											</div>
+											<Show when={splitMode() !== "none"}>
+												<div
+													class={`${
+														splitMode() === "horizontal"
+															? "border-t h-1/2"
+															: "border-l w-1/2"
+													} border-[var(--lw-border)] flex flex-col min-w-0 min-h-0`}
+												>
+													<div class="px-2 py-0.5 border-b border-[var(--lw-border)]/70 bg-[var(--lw-bg-void)]/80 flex items-center justify-between gap-2 text-[10px] shrink-0">
+														<select
+															aria-label="Split pane file"
+															value={splitTab().path}
+															onChange={(e) => setSplitActivePath(e.currentTarget.value)}
+															class="bg-transparent font-mono-code text-[var(--lw-jade)] outline-none truncate max-w-[75%]"
+														>
+															<For each={tabs()}>
+																{(t) => <option value={t.path}>{t.name}</option>}
+															</For>
+														</select>
+														<button
+															type="button"
+															onClick={() => setSplitMode("none")}
+															class="px-1.5 py-0.2 rounded hover:bg-white/10 text-[var(--lw-muted)] hover:text-[var(--lw-cinnabar)]"
+															title="Close Split Pane"
+														>
+															Close Split
+														</button>
+													</div>
+													<div class="flex-1 min-h-0 min-w-0">
+														<CodeMirrorPane
+															filePath={splitTab().path}
+															initialText={splitTab().text}
+															externalVersion={splitTab().externalVersion}
+															externalText={splitTab().text}
+															diagnostics={diagnosticsMap()[splitTab().path] ?? []}
+															activeTheme={activeTheme()}
+															extensions={extensions()}
+															resolvedSnippets={extensionResolution().resolvedSnippets}
+															resolvedGrammars={extensionResolution().resolvedGrammars}
+															languageOverride={languageOverrideByFile()[splitTab().path] ?? null}
+															minimapEnabled={false}
+															breakpoints={breakpointsByFile()[splitTab().path] ?? []}
+															debugLine={null}
+															wordWrap={wordWrap()}
+															fontSize={fontSize()}
+															showWhitespace={showWhitespace()}
+															indentSize={indentSize()}
+															indentWithTabs={indentWithTabs()}
+															stickyScroll={stickyScroll()}
+															symbols={cppOutline()?.symbols ?? []}
+															inlineAiEnabled={false}
+															onBufferChange={handleBufferChange}
+															onCursorChange={() => {}}
+															onSaveRequest={() => void saveActiveFile()}
+															onGoToDefinition={(sym) => void handleGoToDefinition(sym)}
+															onToggleBreakpoint={(ln) => toggleBreakpoint(splitTab().path, ln)}
+														/>
+													</div>
+												</div>
+											</Show>
+										</div>
+									);
+								}}
+							</Show>
+
+							<Show when={zenMode()}>
+								<button
+									type="button"
+									onClick={() => setZenMode(false)}
+									class="absolute top-2 right-3 z-20 px-2.5 py-1 rounded-[var(--lw-radius)] border border-[var(--lw-jade)]/60 bg-[var(--lw-bg-panel)]/90 text-[11px] font-mono-code text-[var(--lw-jade)] shadow-lg"
+								>
+									Exit Zen Mode (F11)
+								</button>
 							</Show>
 
 							<Show when={toastMsg()}>
@@ -3152,7 +3321,7 @@ export default function App() {
 							</Show>
 						</main>
 
-						<Show when={showTerminal()}>
+						<Show when={showTerminal() && !zenMode()}>
 							<div
 								role="separator"
 								aria-orientation="horizontal"
@@ -3175,6 +3344,14 @@ export default function App() {
 								polyglotRunResult={polyglotRunResult()}
 								polyglotRunning={polyglotRunning()}
 								onRunPolyglot={handleRunPolyglot}
+								outputLines={outputLines()}
+								onClearOutput={() => setOutputLines([])}
+								debugConsoleLines={debugState().consoleOutput ? debugState().consoleOutput.split(/\r?\n/) : debugConsoleLines()}
+								onDebugConsoleCmd={async (cmd) => {
+									setDebugConsoleLines((prev) => [...prev, `(gdb) ${cmd}`]);
+									appendOutput(`[GDB] ${cmd}`);
+									await hostRpc.dbgConsoleCmd({ command: cmd });
+								}}
 								onJumpToDiagnostic={(fp, line, col) =>
 									void openFile(fp, line, col)
 								}
@@ -3217,6 +3394,19 @@ export default function App() {
 							)}
 						</Show>
 						<span class="truncate">{lspStatus()}</span>
+						<button
+							type="button"
+							onClick={() => {
+								setShowTerminal(true);
+								setBottomTab("problems");
+							}}
+							class="hover:text-[var(--lw-amber)] flex items-center gap-1"
+							title="Toggle Problems Panel"
+						>
+							<span>
+								{Object.values(diagnosticsMap()).reduce((n, arr) => n + arr.length, 0)} diag
+							</span>
+						</button>
 						<Show when={activeTab()}>
 							{(t) => (
 								<span class="hidden md:inline">
@@ -3226,6 +3416,44 @@ export default function App() {
 						</Show>
 					</div>
 					<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 shrink-0">
+						<button
+							type="button"
+							onClick={() =>
+								setIndentWithTabs((t) => {
+									if (!t) return true;
+									setIndentSize((s) => (s === 4 ? 2 : 4));
+									return false;
+								})
+							}
+							class="hover:text-[var(--lw-jade)] hidden sm:inline"
+							title="Cycle Indentation (Spaces: 4 -> Tabs -> Spaces: 2)"
+						>
+							{indentWithTabs() ? "Tabs" : `Spaces: ${indentSize()}`}
+						</button>
+						<button
+							type="button"
+							onClick={() => setShowWhitespace((w) => !w)}
+							class={`hover:text-[var(--lw-jade)] hidden sm:inline ${showWhitespace() ? "text-[var(--lw-jade)]" : ""}`}
+							title="Toggle Whitespace Rendering"
+						>
+							{showWhitespace() ? "·WS" : "WS"}
+						</button>
+						<button
+							type="button"
+							onClick={() => setStickyScroll((s) => !s)}
+							class={`hover:text-[var(--lw-jade)] hidden sm:inline ${stickyScroll() ? "text-[var(--lw-jade)]" : ""}`}
+							title="Toggle Sticky Scroll Headers"
+						>
+							Sticky
+						</button>
+						<button
+							type="button"
+							onClick={() => setFontSize((s) => (s >= 18 ? 12 : s + 1))}
+							class="hover:text-[var(--lw-amber)] hidden sm:inline"
+							title="Cycle Editor Font Size (Ctrl+=/Ctrl+-)"
+						>
+							{Math.round((fontSize() / 13) * 100)}%
+						</button>
 						<Show when={licenseSnapshot()}>
 							{(lic) => (
 								<LicenseBadge
@@ -3253,7 +3481,7 @@ export default function App() {
 							class="hover:text-[var(--lw-jade)]"
 							title="Check for Updates"
 						>
-							v{updateResult()?.currentVersion ?? "0.5.1"}
+							v{updateResult()?.currentVersion ?? "0.6.0"}
 						</button>
 						<button
 							type="button"
@@ -3290,6 +3518,7 @@ export default function App() {
 							title="Go to Line (Ctrl+G)"
 						>
 							Ln {cursorPos().line}, Col {cursorPos().col}
+							{cursorPos().cursors > 1 ? ` (${cursorPos().cursors} cursors)` : ""}
 							{cursorPos().sel > 0 ? ` (${cursorPos().sel} sel)` : ""}
 						</button>
 					</div>
@@ -3425,7 +3654,7 @@ export default function App() {
 
 			<AboutModal
 				open={aboutModalOpen()}
-				version={updateResult()?.currentVersion ?? "0.5.1"}
+				version={updateResult()?.currentVersion ?? "0.6.0"}
 				coreVersion={coreVersion()}
 				onOpenDocs={() => setDocsModalOpen(true)}
 				onClose={() => setAboutModalOpen(false)}
@@ -3493,7 +3722,7 @@ export default function App() {
 			<DiffMergeModal
 				open={diffModalOpen()}
 				filePath={activeTab()?.path ?? null}
-				liveText={activeTab()?.text ?? ""}
+				liveText={aiDiffDraft() ?? activeTab()?.text ?? ""}
 				savedText={activeTab()?.savedText ?? ""}
 				snapshots={snapshots()}
 				activeTheme={activeTheme()}
@@ -3513,7 +3742,10 @@ export default function App() {
 				onLoadSnapshotText={(snap) =>
 					loro.restoreFromSnapshotBase64(snap.filePath, snap.snapshotBase64).text
 				}
-				onClose={() => setDiffModalOpen(false)}
+				onClose={() => {
+					setAiDiffDraft(null);
+					setDiffModalOpen(false);
+				}}
 			/>
 
 			{/* Native Top-Layer Modal for Creating a File / Folder */}

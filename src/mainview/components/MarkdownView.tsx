@@ -5,6 +5,7 @@ export interface MarkdownViewProps {
 	markdown: string;
 	class?: string;
 	onInsertCode?: (code: string) => void;
+	onApplyDiff?: (code: string) => void;
 }
 
 export default function MarkdownView(props: MarkdownViewProps) {
@@ -31,6 +32,13 @@ export default function MarkdownView(props: MarkdownViewProps) {
 			btn.textContent = "Inserted";
 			setTimeout(() => {
 				btn.textContent = prev || "Insert";
+			}, 1200);
+		} else if (btn.classList.contains("lw-md-diff-btn")) {
+			props.onApplyDiff?.(code);
+			const prev = btn.textContent;
+			btn.textContent = "Diff Opened";
+			setTimeout(() => {
+				btn.textContent = prev || "Diff";
 			}, 1200);
 		}
 	};

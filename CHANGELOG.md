@@ -2,6 +2,25 @@
 
 All notable changes to **Longwang (龍王)** are documented in this file.
 
+## [0.6.0] - 2026-12-15
+
+### Added
+- **Text Editor & Workbench QoL Suite (`CodeMirrorPane.tsx`, `editorQolExtensions.ts`, `EditorTabsBar.tsx`, `TerminalPanel.tsx`, `Sidebar.tsx`, `App.tsx`)**:
+  - Added **Split Editor Panes** (Side-by-Side `Ctrl+\` and Top/Bottom horizontal split with live synchronized buffers and "Open to Side" tab context action).
+  - Added **Sticky Scroll Headers**, **Bracket Pair Colorization**, **Vertical Indentation Guides**, **Inline Color Swatches** (`#hex`, `rgb()`, `hsl()`, `oklch()` with native color picker), **Multi-Cursor shortcuts (`Ctrl+D`, `Ctrl+Shift+L`)**, **Reopen Closed Tab (`Ctrl+Shift+T`)**, **Zen / Focus Mode (`F11` / `Ctrl+Alt+Z`)**, and live **Status Bar Micro-Widgets** (Diagnostic count, Indentation `Spaces/Tabs`, Whitespace toggle, Sticky Scroll toggle, Zoom `%`, multi-cursor count).
+  - Upgraded **ConPTY Bottom Panel** with **Multi-Tab Terminal Sessions**, **clickable `file:line:col` output links**, and dedicated **Output** and **Debug Console** tabs.
+  - Upgraded **Explorer** with **Fuzzy File Filter**, **Reveal Active File**, **Collapse All**, and **Git Status Badges (`M`/`A`/`U`/`D`)**.
+  - Added **`@file` / `@git-diff` quick-mention chips**, **Estimated Token counter**, and **Apply Diff** button (`Diff` on code blocks opening `DiffMergeModal`) in AI Chat & Antigravity ACP.
+- **Industry-Grade Postman / Insomnia API Studio (`apiStudioEngine.ts`, `ApiClientPanel.tsx`, `sqliteStore.ts`)**:
+  - Upgraded REST/WebSocket scratchpad into **API Studio Pro** with folder-grouped SQLite collections, **Environment Variables (`{{baseUrl}}`, `{{$timestamp}}`, `{{$uuid}}`)**, **Auth Presets (Bearer, Basic, API Key)**, **Query Params**, **GraphQL** & **SSE** stream clients, **Pre/Post Response Test Assertions** (`test`/`expect`/`env.set`), **Collection Runner**, **cURL / Postman v2.1 / OpenAPI 3.x Import & Export**, **JSONPath response filter**, **Response Diff**, and **Codegen** (`curl`, `fetch`, `Python`, `Go`, `C++ libcurl`).
+- **C++23 Pro Diagnostics, Sanitizers, Modules, Packages & Universal LSP (`cppProEngines.ts`, `lspBridge.ts`, `CppDiagnosticsProPanel.tsx`)**:
+  - Added **ASan/UBSan Runner & Stack Frame Decoder**, **C++20/23 Module Dependency Scanner**, **Template Error Unwinder**, **`.clang-tidy` Preset Writer**, and **vcpkg / Conan Package Manager** studio.
+  - Added real JSON-RPC stdio **LSP Bridge** supporting **`clangd`**, **`rust-analyzer`**, **`gopls`**, **`pyright-langserver`**, **`typescript-language-server`**, **`zls`**, **`dart`**, and **`jdtls`**.
+- **Polyglot Diagrams, Shaders, SSH/Cron/Logs, Local History, Dependency Audit & GitHub Community Studios (`polyglotProEngines.ts`, `DiagramShaderStudioPanel.tsx`, `InfraOpsStudioPanel.tsx`, `HistoryAuditCommunityPanel.tsx`)**:
+  - Added **WebGL2 GLSL Fragment Shader** live canvas + **OpenAPI 3.x** + **Mermaid edge viewer**.
+  - Added **SSH / SFTP Profile & Command Runner**, **Cron Schedule Builder & Next-8-Runs Calculator**, and **Structured `.log`/`.jsonl` Tail Viewer**.
+  - Added **Per-Save SQLite Local File History Timeline**, **Ecosystem Dependency Audit (`package.json`, `Cargo.toml`, `requirements.txt`, `vcpkg.json`)**, **GitHub PRs / Issues / Gists** viewer, **`.editorconfig` Resolver**, and **Unified Document Formatter**.
+
 ## [0.5.1] - 2026-12-02
 
 ### Fixed

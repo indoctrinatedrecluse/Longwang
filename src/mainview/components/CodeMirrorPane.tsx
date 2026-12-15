@@ -18,9 +18,15 @@ import {
 	foldGutter,
 	foldKeymap,
 	indentOnInput,
+	indentUnit,
 } from "@codemirror/language";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
-import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import {
+	highlightSelectionMatches,
+	searchKeymap,
+	selectNextOccurrence,
+	selectSelectionMatches,
+} from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
 import {
 	EditorView,
@@ -28,19 +34,20 @@ import {
 	dropCursor,
 	highlightActiveLine,
 	highlightActiveLineGutter,
+	highlightWhitespace,
 	hoverTooltip,
 	keymap,
 	lineNumbers,
 	rectangularSelection,
 } from "@codemirror/view";
 import { showMinimap } from "@replit/codemirror-minimap";
-import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import type {
 	LongwangExtensionRecord,
 	ResolvedGrammarBinding,
 	ResolvedSnippetEntry,
 } from "../../shared/extensionTypes";
-import type { LspDiagnostic } from "../../shared/rpcSchema";
+import type { CppSymbolItem, LspDiagnostic } from "../../shared/rpcSchema";
 import type { LongwangTheme } from "../../shared/themeTypes";
 import { abyssalHighlightStyle, resolveLanguage } from "../lib/cmLanguage";
 import {
@@ -48,6 +55,13 @@ import {
 	setBreakpointsEffect,
 	setDebugLineEffect,
 } from "../lib/debugGutter";
+import {
+	bracketPairColorization,
+	extractStickyScopes,
+	indentGuidesPlugin,
+	inlineColorSwatchesPlugin,
+	type StickyScopeHeader,
+} from "../lib/editorQolExtensions";
 import {
 	createInlineGhostExtension,
 	setGhostSuggestionEffect,
@@ -79,6 +93,11 @@ export interface CodeMirrorPaneProps {
 	debugLine?: number | null;
 	wordWrap: boolean;
 	fontSize: number;
+	showWhitespace?: boolean;
+	indentSize?: number;
+	indentWithTabs?: boolean;
+	stickyScroll?: boolean;
+	symbols?: CppSymbolItem[];
 	inlineAiEnabled?: boolean;
 	jumpToLine?: { line: number; col: number; nonce: number } | null;
 	onBufferChange: (
@@ -86,9 +105,16 @@ export interface CodeMirrorPaneProps {
 		fullText: string,
 		changes: IncrementalChange[],
 	) => void;
-	onCursorChange: (line: number, col: number, selectionLen: number) => void;
+	onCursorChange: (
+		line: number,
+		col: number,
+		selectionLen: number,
+		cursorCount?: number,
+	) => void;
 	onSaveRequest: () => void;
 	onGoToDefinition?: (symbol: string) => void;
+	onFindReferences?: (symbol: string) => void;
+	onRenameSymbol?: (symbol: string) => void;
 	onToggleBreakpoint?: (line: number) => void;
 	onRequestInlineCompletion?: (params: {
 		filePath: string;
@@ -112,11 +138,15 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	const wrapCompartment = new Compartment();
 	const fontCompartment = new Compartment();
 	const minimapCompartment = new Compartment();
+	const whitespaceCompartment = new Compartment();
+	const indentUnitCompartment = new Compartment();
+	const indentGuideCompartment = new Compartment();
 
 	let currentPath = "";
 	let lastExternalVersion = -1;
 	let suppressUpdate = false;
 	const [syntaxSettled, setSyntaxSettled] = createSignal(false);
+	const [stickyScopes, setStickyScopes] = createSignal<StickyScopeHeader[]>([]);
 	let settleTimer: ReturnType<typeof setTimeout> | undefined;
 	let inlineTimer: ReturnType<typeof setTimeout> | undefined;
 	let inlineSeq = 0;
@@ -264,14 +294,54 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		});
 	}
 
-	function triggerGoToDefinition(editorView: EditorView): boolean {
-		if (!props.onGoToDefinition) return false;
+	function updateStickyScopes() {
+		if (!view || props.stickyScroll === false) {
+			setStickyScopes([]);
+			return;
+		}
+		const rect = view.scrollDOM.getBoundingClientRect();
+		const topBlock = view.lineBlockAtHeight(view.scrollDOM.scrollTop + 4);
+		const topLine = view.state.doc.lineAt(topBlock.from).number;
+		if (topLine <= 1 || rect.height < 40) {
+			setStickyScopes([]);
+			return;
+		}
+		const lines = view.state.doc.toString().split(/\r?\n/);
+		setStickyScopes(extractStickyScopes(lines, topLine, props.symbols));
+	}
+
+	function wordAtMainCursor(editorView: EditorView): string {
 		const pos = editorView.state.selection.main.head;
 		const range = editorView.state.wordAt(pos);
-		if (!range) return false;
-		const word = editorView.state.doc.sliceString(range.from, range.to);
+		if (!range) return "";
+		return editorView.state.doc.sliceString(range.from, range.to);
+	}
+
+	function triggerGoToDefinition(editorView: EditorView): boolean {
+		if (!props.onGoToDefinition) return false;
+		const word = wordAtMainCursor(editorView);
 		if (word) {
 			props.onGoToDefinition(word);
+			return true;
+		}
+		return false;
+	}
+
+	function triggerFindReferences(editorView: EditorView): boolean {
+		if (!props.onFindReferences) return false;
+		const word = wordAtMainCursor(editorView);
+		if (word) {
+			props.onFindReferences(word);
+			return true;
+		}
+		return false;
+	}
+
+	function triggerRenameSymbol(editorView: EditorView): boolean {
+		if (!props.onRenameSymbol) return false;
+		const word = wordAtMainCursor(editorView);
+		if (word) {
+			props.onRenameSymbol(word);
 			return true;
 		}
 		return false;
@@ -307,6 +377,8 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 				rectangularSelection(),
 				highlightActiveLine(),
 				highlightSelectionMatches(),
+				bracketPairColorization(),
+				inlineColorSwatchesPlugin(),
 				history(),
 				lintGutter(),
 				// Deferred until startup & Lezer settle so no premature red underlines appear while launching
@@ -315,6 +387,13 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 				wrapCompartment.of(props.wordWrap ? EditorView.lineWrapping : []),
 				fontCompartment.of(createFontTheme(props.fontSize)),
 				minimapCompartment.of(createMinimapExtension(Boolean(props.minimapEnabled))),
+				whitespaceCompartment.of(props.showWhitespace ? highlightWhitespace() : []),
+				indentUnitCompartment.of(
+					indentUnit.of(
+						props.indentWithTabs ? "\t" : " ".repeat(Math.max(2, props.indentSize ?? 4)),
+					),
+				),
+				indentGuideCompartment.of(indentGuidesPlugin(props.indentSize ?? 4)),
 				autocompletion({
 					override: [completionSource],
 				}),
@@ -331,6 +410,14 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 					...completionKeymap,
 					indentWithTab,
 					{
+						key: "Mod-d",
+						run: selectNextOccurrence,
+					},
+					{
+						key: "Mod-Shift-l",
+						run: selectSelectionMatches,
+					},
+					{
 						key: "Mod-s",
 						run: () => {
 							props.onSaveRequest();
@@ -341,6 +428,14 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 						key: "F12",
 						run: triggerGoToDefinition,
 					},
+					{
+						key: "Shift-F12",
+						run: triggerFindReferences,
+					},
+					{
+						key: "F2",
+						run: triggerRenameSymbol,
+					},
 				]),
 				EditorView.updateListener.of((update) => {
 					if (update.selectionSet || update.docChanged) {
@@ -350,7 +445,11 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 							line.number,
 							mainSel.head - line.from + 1,
 							Math.abs(mainSel.to - mainSel.from),
+							update.state.selection.ranges.length,
 						);
+					}
+					if (update.docChanged || update.geometryChanged) {
+						updateStickyScopes();
 					}
 					if (update.docChanged && !suppressUpdate) {
 						const changes: IncrementalChange[] = [];
@@ -392,6 +491,11 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		view = new EditorView({
 			state: createStateForFile(props.filePath, props.initialText),
 			parent: hostEl,
+		});
+		const onScroll = () => updateStickyScopes();
+		view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
+		onCleanup(() => {
+			view?.scrollDOM.removeEventListener("scroll", onScroll);
 		});
 		scheduleSyntaxSettle();
 	});
@@ -501,6 +605,26 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	});
 
 	createEffect(() => {
+		const ws = Boolean(props.showWhitespace);
+		if (!view) return;
+		view.dispatch({
+			effects: whitespaceCompartment.reconfigure(ws ? highlightWhitespace() : []),
+		});
+	});
+
+	createEffect(() => {
+		const sz = Math.max(2, props.indentSize ?? 4);
+		const tabs = Boolean(props.indentWithTabs);
+		if (!view) return;
+		view.dispatch({
+			effects: [
+				indentUnitCompartment.reconfigure(indentUnit.of(tabs ? "\t" : " ".repeat(sz))),
+				indentGuideCompartment.reconfigure(indentGuidesPlugin(sz)),
+			],
+		});
+	});
+
+	createEffect(() => {
 		const bps = props.breakpoints ?? [];
 		props.filePath;
 		if (!view) return;
@@ -564,5 +688,43 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 		view.focus();
 	});
 
-	return <div ref={hostEl} class="h-full w-full overflow-hidden" />;
+	return (
+		<div class="h-full w-full flex flex-col overflow-hidden relative">
+			<Show when={props.stickyScroll !== false && stickyScopes().length > 0}>
+				<div class="lw-sticky-scroll px-3 py-1 flex flex-wrap items-center gap-1.5 text-[11px] font-mono-code shrink-0 z-10">
+					<For each={stickyScopes()}>
+						{(scope, idx) => (
+							<>
+								<Show when={idx() > 0}>
+									<span class="text-[var(--lw-muted)] opacity-60">›</span>
+								</Show>
+								<button
+									type="button"
+									onClick={() => {
+										if (!view) return;
+										const doc = view.state.doc;
+										const ln = Math.min(Math.max(1, scope.line), doc.lines);
+										const pos = doc.line(ln).from;
+										view.dispatch({
+											selection: { anchor: pos },
+											effects: EditorView.scrollIntoView(pos, { y: "start" }),
+										});
+										view.focus();
+									}}
+									class="hover:text-[var(--lw-jade)] text-[var(--lw-text)] flex items-center gap-1 truncate max-w-[18rem]"
+									title={`Jump to ${scope.kind} ${scope.label} (L${scope.line})`}
+								>
+									<span class="text-[9px] uppercase text-[var(--lw-amber)] opacity-80">
+										{scope.kind}
+									</span>
+									<span>{scope.label}</span>
+								</button>
+							</>
+						)}
+					</For>
+				</div>
+			</Show>
+			<div ref={hostEl} class="flex-1 min-h-0 w-full overflow-hidden" />
+		</div>
+	);
 }

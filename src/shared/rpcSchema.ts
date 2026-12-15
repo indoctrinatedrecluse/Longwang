@@ -26,6 +26,8 @@ import type {
 	PolyglotRunResult,
 } from "./ideTypes";
 import type {
+	ApiCollectionRunResult,
+	ApiEnvironmentRecord,
 	ApiHttpResponse,
 	ApiSavedRequest,
 	BinaryFileEntry,
@@ -911,8 +913,45 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 				response: { requests: ApiSavedRequest[] };
 			};
 			studioApiExecute: {
-				params: { method: string; url: string; headersJson: string; body?: string };
+				params: {
+					method: string;
+					url: string;
+					headersJson: string;
+					body?: string;
+					queryParamsJson?: string;
+					authType?: "none" | "bearer" | "basic" | "apikey";
+					authConfigJson?: string;
+					bodyMode?: "none" | "json" | "raw" | "urlencoded" | "graphql";
+					graphqlVarsJson?: string;
+					testScript?: string;
+					envId?: string;
+					rootPath?: string;
+				};
 				response: ApiHttpResponse;
+			};
+			studioApiEnvList: {
+				params: { rootPath: string };
+				response: { environments: ApiEnvironmentRecord[] };
+			};
+			studioApiEnvSave: {
+				params: { environment: ApiEnvironmentRecord };
+				response: { environments: ApiEnvironmentRecord[] };
+			};
+			studioApiEnvDelete: {
+				params: { rootPath: string; id: string };
+				response: { environments: ApiEnvironmentRecord[] };
+			};
+			studioApiImport: {
+				params: { rootPath: string; rawText: string };
+				response: { requests: ApiSavedRequest[]; importedCount: number; error?: string };
+			};
+			studioApiExportPostman: {
+				params: { rootPath: string; collectionName?: string };
+				response: { json: string };
+			};
+			studioApiRunCollection: {
+				params: { rootPath: string; folder?: string; envId?: string };
+				response: ApiCollectionRunResult;
 			};
 			studioDbList: {
 				params: { rootPath: string };
@@ -1085,6 +1124,226 @@ export interface LongwangRPCSchema extends ElectrobunRPCSchema {
 			licenseRevealKey: {
 				params: undefined;
 				response: RevealLicenseKeyResult;
+			};
+			// v0.6.0 C++ Pro Diagnostics, Universal LSP & Polyglot Ops Studios
+			cppRunSanitizer: {
+				params: {
+					filePath: string;
+					cppStandard?: "c++23" | "c++20" | "c++17";
+					preferredCompilerId?: string;
+				};
+				response: {
+					ok: boolean;
+					sanitizerKind: string;
+					exitCode: number;
+					summary: string;
+					frames: Array<{ frameIdx: number; fn: string; filePath?: string; line?: number }>;
+					rawOutput: string;
+				};
+			};
+			cppScanModules: {
+				params: { rootPath: string };
+				response: { edges: Array<{ file: string; exportsModule?: string; imports: string[] }> };
+			};
+			cppUnwindTemplates: {
+				params: { rawStderr: string };
+				response: {
+					chains: Array<{
+						rootMessage: string;
+						steps: Array<{ file: string; line: number; detail: string }>;
+					}>;
+				};
+			};
+			cppInspectPackages: {
+				params: { rootPath: string };
+				response: {
+					vcpkgExe: string | null;
+					conanExe: string | null;
+					packages: Array<{ manager: string; name: string; version?: string; sourceFile: string }>;
+				};
+			};
+			cppWriteClangTidy: {
+				params: { rootPath: string; preset: "modernize" | "strict" | "llvm" };
+				response: { path: string };
+			};
+			studioLspServers: {
+				params: undefined;
+				response: {
+					servers: Array<{ languageId: string; command: string; executablePath: string | null }>;
+				};
+			};
+			studioFormatDocument: {
+				params: { filePath: string; text: string; rootPath?: string };
+				response: { formatted: string; formatterUsed: string; changed: boolean };
+			};
+			studioFileHistoryList: {
+				params: { filePath: string };
+				response: {
+					revisions: Array<{
+						id: string;
+						filePath: string;
+						content: string;
+						byteLength: number;
+						createdAt: number;
+					}>;
+				};
+			};
+			studioLogTail: {
+				params: { filePath: string; maxLines?: number; levelFilter?: string };
+				response: {
+					ok: boolean;
+					sizeBytes: number;
+					entries: Array<{
+						lineNo: number;
+						raw: string;
+						level: "ERROR" | "WARN" | "INFO" | "DEBUG";
+						timestamp?: string;
+						message?: string;
+					}>;
+					error?: string;
+				};
+			};
+			studioDepsAudit: {
+				params: { rootPath: string };
+				response: {
+					ecosystems: Array<{
+						ecosystem: string;
+						manifestFile: string;
+						dependencies: Array<{ name: string; version: string; kind: string }>;
+						auditSummary: string;
+					}>;
+				};
+			};
+			studioGhCommunitySnapshot: {
+				params: { rootPath: string };
+				response: {
+					ghAvailable: boolean;
+					prs: Array<{ number: number; title: string; state: string; author: string; url: string }>;
+					issues: Array<{ number: number; title: string; state: string; author: string; url: string }>;
+					gists: Array<{ id: string; description: string; public: boolean; url: string }>;
+					error?: string;
+				};
+			};
+			studioSshList: {
+				params: { rootPath: string };
+				response: {
+					profiles: Array<{
+						id: string;
+						workspaceRoot: string;
+						name: string;
+						host: string;
+						port: number;
+						username: string;
+						keyPath: string;
+						remoteDir: string;
+						updatedAt: number;
+					}>;
+				};
+			};
+			studioSshSave: {
+				params: {
+					profile: {
+						id: string;
+						workspaceRoot: string;
+						name: string;
+						host: string;
+						port: number;
+						username: string;
+						keyPath: string;
+						remoteDir: string;
+					};
+				};
+				response: {
+					profiles: Array<{
+						id: string;
+						workspaceRoot: string;
+						name: string;
+						host: string;
+						port: number;
+						username: string;
+						keyPath: string;
+						remoteDir: string;
+						updatedAt: number;
+					}>;
+				};
+			};
+			studioSshDelete: {
+				params: { rootPath: string; id: string };
+				response: {
+					profiles: Array<{
+						id: string;
+						workspaceRoot: string;
+						name: string;
+						host: string;
+						port: number;
+						username: string;
+						keyPath: string;
+						remoteDir: string;
+						updatedAt: number;
+					}>;
+				};
+			};
+			studioSshRun: {
+				params: { host: string; port: number; username: string; keyPath?: string; command: string };
+				response: { ok: boolean; exitCode: number; output: string };
+			};
+			studioCronList: {
+				params: { rootPath: string };
+				response: {
+					jobs: Array<{
+						id: string;
+						workspaceRoot: string;
+						name: string;
+						expression: string;
+						command: string;
+						enabled: boolean;
+						lastRunAt: number | null;
+						lastStatus: string | null;
+					}>;
+				};
+			};
+			studioCronSave: {
+				params: {
+					job: {
+						id: string;
+						workspaceRoot: string;
+						name: string;
+						expression: string;
+						command: string;
+						enabled: boolean;
+					};
+				};
+				response: {
+					jobs: Array<{
+						id: string;
+						workspaceRoot: string;
+						name: string;
+						expression: string;
+						command: string;
+						enabled: boolean;
+						lastRunAt: number | null;
+						lastStatus: string | null;
+					}>;
+				};
+			};
+			studioCronDelete: {
+				params: { rootPath: string; id: string };
+				response: {
+					jobs: Array<{
+						id: string;
+						workspaceRoot: string;
+						name: string;
+						expression: string;
+						command: string;
+						enabled: boolean;
+						lastRunAt: number | null;
+						lastStatus: string | null;
+					}>;
+				};
+			};
+			studioCronPreview: {
+				params: { expression: string };
+				response: { nextRuns: string[] };
 			};
 		};
 		messages: Record<never, unknown>;

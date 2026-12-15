@@ -2049,4 +2049,140 @@ export const BUILTIN_EXTENSIONS: BuiltinExtensionTemplate[] = [
 			],
 		},
 	},
+	{
+		id: "longwang.ui-cpp-diagnostics-pro",
+		name: "C++23 Pro Diagnostics (ASan/UBSan, Modules & vcpkg/Conan)",
+		hanzi: "玄鐵診脈",
+		version: "0.6.0",
+		author: "Longwang Studios",
+		description:
+			"Address/UndefinedBehaviorSanitizer runner & stack decoder, C++20/23 module DAG scanner, template error unwinder, and vcpkg/Conan package manager.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "pro", entitled: true, requiresPaid: true },
+		priority: 100,
+		sourcePath: "builtin://ui-cpp-diagnostics-pro",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-cpp-diagnostics", "cpp:sanitizers", "cpp:modules", "cpp:vcpkg"],
+		capabilities: ["ui:cpp-ide", "cpp:asan", "cpp:modules"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-cpp-diagnostics",
+					title: "C++23 Pro Diagnostics",
+					location: "sidebar",
+					mode: "both",
+					description: "ASan/UBSan decoder, module DAG, template unwinder & vcpkg/Conan",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-cpp-diagnostics",
+					title: "Studio: Open C++23 Pro Diagnostics",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-diagram-shader",
+		name: "Diagrams, OpenAPI 3.x & WebGL2 GLSL Shader Studio",
+		hanzi: "星圖光影",
+		version: "0.6.0",
+		author: "Longwang Studios",
+		description:
+			"Live WebGL2 GLSL fragment shader canvas with uniform sliders, interactive OpenAPI/Swagger endpoint browser, and Mermaid diagram edge inspector.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "pro", entitled: true, requiresPaid: true },
+		priority: 100,
+		sourcePath: "builtin://ui-diagram-shader",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-diagram-shader", "shader:glsl", "docs:openapi"],
+		capabilities: ["ui:general", "shader:webgl", "openapi:viewer"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-diagram-shader",
+					title: "Diagrams & Shader Studio",
+					location: "sidebar",
+					mode: "both",
+					description: "Live GLSL shader canvas, OpenAPI viewer & Mermaid edge inspector",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-diagram-shader",
+					title: "Studio: Open Diagrams, OpenAPI & GLSL Shader Studio",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-infra-ops",
+		name: "SSH / SFTP, Cron Scheduler & Log Tail Ops Studio",
+		hanzi: "東海遠馭",
+		version: "0.6.0",
+		author: "Longwang Studios",
+		description:
+			"OpenSSH profile manager & interactive terminal launcher, 5-field cron schedule preview & runner, and structured .log/.jsonl tail filter.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "pro", entitled: true, requiresPaid: true },
+		priority: 100,
+		sourcePath: "builtin://ui-infra-ops",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-infra-ops", "ops:ssh", "ops:cron", "ops:logs"],
+		capabilities: ["ui:general", "ssh:remote", "cron:scheduler", "logs:tail"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-infra-ops",
+					title: "SSH, Cron & Logs",
+					location: "sidebar",
+					mode: "both",
+					description: "Remote SSH profiles, Cron schedule builder & log tail viewer",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-infra-ops",
+					title: "Studio: Open SSH, Cron & Log Tail Ops",
+				},
+			],
+		},
+	},
+	{
+		id: "longwang.ui-timeline-audit",
+		name: "Local History Timeline, Dependency Audit, GitHub PRs & LSP Bridges",
+		hanzi: "鑑古知今",
+		version: "0.6.0",
+		author: "Longwang Studios",
+		description:
+			"Per-save SQLite file revision history with 1-click restore, Cargo/npm/pip/vcpkg dependency manifest audit, GitHub PR/Issue/Gist viewer, and clangd/Universal LSP bridge status.",
+		kind: "builtin",
+		category: "ui-editor",
+		license: { tier: "pro", entitled: true, requiresPaid: true },
+		priority: 100,
+		sourcePath: "builtin://ui-timeline-audit",
+		activationEvents: ["onStartup"],
+		provides: ["ui-slot:sidebar-timeline-audit", "lsp:clangd", "lsp:polyglot", "history:local"],
+		capabilities: ["ui:general", "lsp:universal", "audit:deps", "gh:community"],
+		contributions: {
+			uiSlots: [
+				{
+					id: "sidebar-timeline-audit",
+					title: "Timeline, Audit & LSP",
+					location: "sidebar",
+					mode: "both",
+					description: "Local file revisions, dependency audit, GH PRs & LSP bridges",
+				},
+			],
+			commands: [
+				{
+					id: "open-studio-timeline-audit",
+					title: "Studio: Open Timeline, Dependency Audit & LSP Studio",
+				},
+			],
+		},
+	},
 ];

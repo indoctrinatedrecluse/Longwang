@@ -57,6 +57,7 @@ export interface AiChatPanelProps {
 	onAbort: () => void;
 	onApprove: (approvalId: string, approved: boolean) => void;
 	onInsertCode?: (code: string) => void;
+	onApplyDiff?: (code: string) => void;
 	inlineAiEnabled: boolean;
 	onToggleInlineAi: (
 		enabled: boolean,
@@ -332,6 +333,7 @@ export default function AiChatPanel(props: AiChatPanelProps) {
 								<AssistantMessageBubble
 									message={msg}
 									onInsertCode={props.onInsertCode}
+									onApplyDiff={props.onApplyDiff}
 								/>
 							)
 						}
@@ -351,6 +353,7 @@ export default function AiChatPanel(props: AiChatPanelProps) {
 							isLiveStreaming={true}
 							liveToolCalls={props.liveToolCalls}
 							onInsertCode={props.onInsertCode}
+							onApplyDiff={props.onApplyDiff}
 							message={{
 								id: "live-stream",
 								role: "assistant",
@@ -366,23 +369,54 @@ export default function AiChatPanel(props: AiChatPanelProps) {
 				</div>
 
 				<div class="p-2 border-t border-[var(--lw-border)] bg-[var(--lw-bg-void)]/75 shrink-0 space-y-1.5">
-					<div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--lw-text-muted)]">
-						<label class="flex items-center gap-1 cursor-pointer select-none">
-							<input
-								type="checkbox"
-								checked={includeFileCtx()}
-								onChange={(e) => setIncludeFileCtx(e.currentTarget.checked)}
-							/>
-							<span>File Context</span>
-						</label>
-						<label class="flex items-center gap-1 cursor-pointer select-none">
-							<input
-								type="checkbox"
-								checked={includeHistoryCtx()}
-								onChange={(e) => setIncludeHistoryCtx(e.currentTarget.checked)}
-							/>
-							<span>Past Chats Memory</span>
-						</label>
+					<div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-[var(--lw-text-muted)]">
+						<div class="flex items-center gap-2">
+							<label class="flex items-center gap-1 cursor-pointer select-none">
+								<input
+									type="checkbox"
+									checked={includeFileCtx()}
+									onChange={(e) => setIncludeFileCtx(e.currentTarget.checked)}
+								/>
+								<span>File Context</span>
+							</label>
+							<label class="flex items-center gap-1 cursor-pointer select-none">
+								<input
+									type="checkbox"
+									checked={includeHistoryCtx()}
+									onChange={(e) => setIncludeHistoryCtx(e.currentTarget.checked)}
+								/>
+								<span>Memory</span>
+							</label>
+						</div>
+						<div class="flex items-center gap-1">
+							<button
+								type="button"
+								title="Mention active file in prompt"
+								onClick={() =>
+									setPromptDraft((d) =>
+										`${d}${d && !d.endsWith(" ") ? " " : ""}${props.activeFilePath ? `@${props.activeFilePath.split(/[/\\]/).pop()} ` : "@active-file "}`,
+									)
+								}
+								class="px-1.5 py-0.5 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-[var(--lw-jade)]"
+							>
+								@file
+							</button>
+							<button
+								type="button"
+								title="Ask AI to inspect current git diff"
+								onClick={() =>
+									setPromptDraft((d) =>
+										`${d}${d && !d.endsWith(" ") ? " " : ""}@git-diff `,
+									)
+								}
+								class="px-1.5 py-0.5 rounded border border-[var(--lw-border)] hover:border-[var(--lw-amber)] text-[var(--lw-amber)]"
+							>
+								@git-diff
+							</button>
+							<span class="font-mono-code opacity-80">
+								~{Math.max(1, Math.round(props.messages.reduce((sum, m) => sum + (m.content?.length ?? 0) + (m.reasoning?.length ?? 0), 0) / 4))} tok
+							</span>
+						</div>
 					</div>
 					<div class="lw-ai-composer rounded-[var(--lw-radius)] p-1.5 flex flex-col gap-1.5">
 						<textarea

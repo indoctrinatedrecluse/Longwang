@@ -59,6 +59,7 @@ const markedInstance = new Marked({
 				`<div class="lw-md-code-actions">`,
 				`<button type="button" class="lw-md-code-btn lw-md-copy-btn" data-code="${payload}">Copy</button>`,
 				`<button type="button" class="lw-md-code-btn lw-md-insert-btn" data-code="${payload}">Insert</button>`,
+				`<button type="button" class="lw-md-code-btn lw-md-diff-btn" data-code="${payload}">Diff</button>`,
 				`</div>`,
 				`</div>`,
 				`<pre><code>${escapeHtml(text)}</code></pre>`,

@@ -63,6 +63,7 @@ export interface AntigravityPanelProps {
 	onAbort: () => void;
 	onApprove: (approvalId: string, approved: boolean) => void;
 	onInsertCode?: (code: string) => void;
+	onApplyDiff?: (code: string) => void;
 }
 
 export default function AntigravityPanel(props: AntigravityPanelProps) {
@@ -337,6 +338,7 @@ export default function AntigravityPanel(props: AntigravityPanelProps) {
 								<AssistantMessageBubble
 									message={msg}
 									onInsertCode={props.onInsertCode}
+									onApplyDiff={props.onApplyDiff}
 								/>
 							)
 						}
@@ -356,6 +358,7 @@ export default function AntigravityPanel(props: AntigravityPanelProps) {
 							isLiveStreaming={true}
 							liveToolCalls={props.liveToolCalls}
 							onInsertCode={props.onInsertCode}
+							onApplyDiff={props.onApplyDiff}
 							message={{
 								id: "live-acp-stream",
 								role: "assistant",

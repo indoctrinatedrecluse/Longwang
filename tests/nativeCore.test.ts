@@ -19,6 +19,29 @@ import {
 } from "../src/bun/nativeCore";
 import { LicenseManager, readRepositoryLicenseText } from "../src/bun/licenseManager";
 import {
+	computeNextCronRuns,
+	formatDocumentByLanguage,
+	resolveEditorConfigForFile,
+	tailAndParseLogFile,
+} from "../src/bun/polyglotProEngines";
+import {
+	envVariablesToRecord,
+	exportPostmanCollection,
+	filterJsonPath,
+	generateApiCodeSnippet,
+	importPostmanOrOpenApi,
+	interpolateEnvVars,
+	parseCurlCommand,
+	runResponseAssertions,
+} from "../src/bun/apiStudioEngine";
+import {
+	inspectCppPackages,
+	parseSanitizerOutput,
+	scanCppModuleGraph,
+	unwindCppTemplateErrors,
+} from "../src/bun/cppProEngines";
+import { listDetectedLspServers } from "../src/bun/lspBridge";
+import {
 	ThinkTagSplitter,
 	evaluateToolPermissionPolicy,
 	needsPostToolSynthesis,
@@ -1407,4 +1430,141 @@ describe("Longwang v0.5.0 Sovereign Licensing, Trial Gating & 24+ Languages", ()
 			} catch {}
 		}
 	}, 20_000);
+});
+
+describe("Longwang v0.6.0 API Studio, C++23 Pro Diagnostics & Polyglot Ops Studios", () => {
+	test("API Studio parses cURL, interpolates env vars, imports/exports Postman v2.1, runs assertions & generates code", () => {
+		const parsedCurl = parseCurlCommand(
+			`curl -X POST https://api.example.com/v1/items -H "Authorization: Bearer tok123" -d '{"ok":true}'`,
+		);
+		expect(parsedCurl.method).toBe("POST");
+		expect(parsedCurl.authType).toBe("bearer");
+		expect(parsedCurl.body).toBe('{"ok":true}');
+
+		const envMap = envVariablesToRecord([
+			{ key: "baseUrl", value: "https://api.longwang.dev", enabled: true },
+			{ key: "disabled", value: "skip", enabled: false },
+		]);
+		expect(interpolateEnvVars("{{baseUrl}}/v1", envMap)).toBe("https://api.longwang.dev/v1");
+
+		const resp = {
+			ok: true,
+			status: 200,
+			statusText: "OK",
+			elapsedMs: 12,
+			byteLength: 24,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ data: { token: "jwt-abc", id: 42 } }),
+			contentType: "application/json",
+		};
+		expect(filterJsonPath(resp.body, "$.data.id")).toBe("42");
+
+		const assertions = runResponseAssertions(
+			`test("200", () => { expect(res.status).toBe(200); env.set("token", res.json.data.token); });`,
+			resp,
+		);
+		expect(assertions.results.every((r) => r.passed)).toBe(true);
+		expect(assertions.envUpdates.token).toBe("jwt-abc");
+
+		const snippet = generateApiCodeSnippet(
+			{ method: "POST", url: "https://x.test", headers: { "X-Test": "1" }, body: "{}" },
+			"cpp-libcurl",
+		);
+		expect(snippet).toContain("CURLOPT_URL");
+
+		const dir = mkdtempSync(join(tmpdir(), "lw-api-postman-"));
+		try {
+			const postmanJson = exportPostmanCollection("Dragon Suite", [
+				{
+					id: "1",
+					workspaceRoot: dir,
+					name: "Get Health",
+					folder: "Core",
+					method: "GET",
+					url: "https://x.test/health",
+					headersJson: "{}",
+					body: "",
+					updatedAt: 1,
+				},
+			]);
+			const reimported = importPostmanOrOpenApi(postmanJson, dir);
+			expect(reimported.length).toBe(1);
+			expect(reimported[0].folder).toBe("Core");
+		} finally {
+			rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+		}
+	});
+
+	test("C++23 Pro Diagnostics unwinds template errors, decodes ASan frames, scans modules & inspects vcpkg/conan", () => {
+		const chains = unwindCppTemplateErrors(
+			`src/main.cpp:42:10: error: no matching function for call to 'foo'\nsrc/main.cpp:12:5: required from here: in instantiation of 'bar<int>'`,
+		);
+		expect(chains.length).toBe(1);
+		expect(chains[0].steps.length).toBe(2);
+
+		const san = parseSanitizerOutput(
+			`==1234==ERROR: AddressSanitizer: heap-use-after-free\n    #0 0x7ff61234 in main src/main.cpp:18`,
+		);
+		expect(san.summary).toContain("AddressSanitizer");
+		expect(san.frames[0]?.line).toBe(18);
+
+		const dir = mkdtempSync(join(tmpdir(), "lw-cpp-pro-"));
+		try {
+			writeFileSync(join(dir, "math.ixx"), "export module dragon.math;\nimport std;\n", "utf8");
+			writeFileSync(join(dir, "vcpkg.json"), JSON.stringify({ dependencies: ["fmt", { name: "nlohmann-json", "version>=": "3.11.3" }] }), "utf8");
+			const edges = scanCppModuleGraph(dir);
+			expect(edges[0]?.exportsModule).toBe("dragon.math");
+			expect(edges[0]?.imports).toContain("std");
+			const pkgs = inspectCppPackages(dir);
+			expect(pkgs.packages.some((p) => p.name === "fmt")).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+		}
+	});
+
+	test("Polyglot Ops Studios register v0.6.0 extensions, parse .editorconfig, cron, logs, LSP servers & v0.6.0 CHANGELOG", () => {
+		const dir = mkdtempSync(join(tmpdir(), "lw-poly-ops-"));
+		const dbDir = join(dir, "db");
+		const extDir = join(dir, "exts");
+		let store: SqliteStore | null = null;
+		try {
+			store = new SqliteStore(dbDir);
+			store.saveLocalFileRevision(join(dir, "a.ts"), "const a = 1;");
+			expect(store.listLocalFileRevisions(join(dir, "a.ts")).length).toBe(1);
+
+			const mgr = new ExtensionManager(store, extDir, "admin");
+			const res = mgr.scanAll(resolve(process.cwd()));
+			const slots = new Set(res.resolution.resolvedUiSlots.map((s) => s.id));
+			for (const s of [
+				"sidebar-cpp-diagnostics",
+				"sidebar-diagram-shader",
+				"sidebar-infra-ops",
+				"sidebar-timeline-audit",
+			]) {
+				expect(slots.has(s)).toBe(true);
+			}
+
+			writeFileSync(join(dir, ".editorconfig"), "[*.ts]\nindent_style = space\nindent_size = 2\n", "utf8");
+			expect(resolveEditorConfigForFile(join(dir, "x.ts"), dir).indentSize).toBe(2);
+
+			expect(formatDocumentByLanguage("a.json", '{"a":1}').formatted).toContain("\n");
+			expect(computeNextCronRuns("*/15 * * * *", 4).length).toBe(4);
+
+			const logFile = join(dir, "app.jsonl");
+			writeFileSync(logFile, `{"level":"error","msg":"boom"}\n{"level":"info","msg":"ok"}\n`, "utf8");
+			expect(tailAndParseLogFile(logFile, 10, "ERROR").entries.length).toBe(1);
+			expect(listDetectedLspServers().some((s) => s.languageId === "cpp")).toBe(true);
+
+			const changelog = readFileSync(resolve(process.cwd(), "CHANGELOG.md"), "utf8");
+			const v6Notes = extractChangelogForVersion(changelog, "0.6.0");
+			expect(v6Notes).toContain("API Studio Pro");
+			expect(v6Notes).toContain("C++23 Pro Diagnostics");
+			expect(v6Notes).not.toContain("Sovereign Licensing");
+		} finally {
+			store?.close();
+			try {
+				rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+			} catch {}
+		}
+	});
 });

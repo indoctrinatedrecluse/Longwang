@@ -19,6 +19,7 @@ import {
 	Flame,
 	FlaskConical,
 	Folder,
+	FolderMinus,
 	FolderOpen,
 	FolderPlus,
 	GitBranch,
@@ -38,6 +39,8 @@ import {
 	ShieldCheck,
 	Sparkles,
 	Trash2,
+	Waypoints,
+	Server,
 } from "lucide-solid";
 import { For, Show, createEffect, createSignal } from "solid-js";
 import type {
@@ -107,6 +110,10 @@ import EncodingHashPanel from "./studios/EncodingHashPanel";
 import EnvSecretsPanel from "./studios/EnvSecretsPanel";
 import PortProcessPanel from "./studios/PortProcessPanel";
 import DockerWorkbenchPanel from "./studios/DockerWorkbenchPanel";
+import CppDiagnosticsProPanel from "./studios/CppDiagnosticsProPanel";
+import DiagramShaderStudioPanel from "./studios/DiagramShaderStudioPanel";
+import InfraOpsStudioPanel from "./studios/InfraOpsStudioPanel";
+import HistoryAuditCommunityPanel from "./studios/HistoryAuditCommunityPanel";
 
 export type SidebarTab =
 	| "explorer"
@@ -132,6 +139,10 @@ export type SidebarTab =
 	| "env-studio"
 	| "port-process"
 	| "docker-studio"
+	| "cpp-diagnostics"
+	| "diagram-shader"
+	| "infra-ops"
+	| "timeline-audit"
 	| "ai"
 	| "antigravity"
 	| "search"
@@ -309,6 +320,7 @@ export interface SidebarProps {
 	onPickAcpBinary: () => Promise<void>;
 	onLaunchAcpLogin: () => Promise<{ ok: boolean; message: string }>;
 	onInsertAiCode?: (code: string) => void;
+	onApplyDiffAiCode?: (code: string) => void;
 	inlineAiEnabled: boolean;
 	onToggleInlineAi: (
 		enabled: boolean,
@@ -326,6 +338,52 @@ export default function Sidebar(props: SidebarProps) {
 	const [expandedDirs, setExpandedDirs] = createSignal<Record<string, boolean>>(
 		{},
 	);
+	const [explorerFilter, setExplorerFilter] = createSignal("");
+
+	function gitBadgeForPath(absPath: string): { code: string; colorClass: string } | null {
+		const summary = props.gitSummary;
+		if (!summary || !summary.isRepo) return null;
+		const normRoot = props.workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+		const norm = absPath.replace(/\\/g, "/");
+		const rel = norm.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)
+			? norm.slice(normRoot.length + 1)
+			: norm;
+		const match = summary.files.find(
+			(c) => c.path.replace(/\\/g, "/").toLowerCase() === rel.toLowerCase(),
+		);
+		if (!match) return null;
+		const code = match.untracked
+			? "U"
+			: (match.worktreeStatus && match.worktreeStatus !== " "
+					? match.worktreeStatus
+					: match.indexStatus) || "M";
+		if (code === "?" || code === "A") {
+			return { code: code === "?" ? "U" : "A", colorClass: "text-emerald-400" };
+		}
+		if (code === "D") {
+			return { code: "D", colorClass: "text-rose-400" };
+		}
+		return { code: "M", colorClass: "text-amber-400" };
+	}
+
+	async function revealActiveInExplorer() {
+		if (!props.activeFile || !props.workspaceRoot) return;
+		const normRoot = props.workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+		const normFile = props.activeFile.replace(/\\/g, "/");
+		if (!normFile.toLowerCase().startsWith(`${normRoot.toLowerCase()}/`)) return;
+		const relParts = normFile.slice(normRoot.length + 1).split("/");
+		relParts.pop();
+		let cur = props.workspaceRoot;
+		const sep = props.workspaceRoot.includes("\\") ? "\\" : "/";
+		for (const part of relParts) {
+			cur = `${cur.replace(/[\\/]+$/, "")}${sep}${part}`;
+			if (!childrenMap()[cur]) {
+				const loaded = await props.onLoadDir(cur);
+				setChildrenMap((prev) => ({ ...prev, [cur]: loaded }));
+			}
+			setExpandedDirs((prev) => ({ ...prev, [cur]: true }));
+		}
+	}
 
 	// Search state
 	const [searchQuery, setSearchQuery] = createSignal("");
@@ -415,11 +473,18 @@ export default function Sidebar(props: SidebarProps) {
 	}
 
 	function renderTreeEntries(entries: DirEntry[], depth: number) {
+		const q = explorerFilter().trim().toLowerCase();
+		const filtered = q
+			? entries.filter(
+					(e) => e.isDir || e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q),
+				)
+			: entries;
 		return (
-			<For each={entries}>
+			<For each={filtered}>
 				{(entry) => {
 					const isOpen = () => !!expandedDirs()[entry.path];
 					const isActive = () => props.activeFile === entry.path;
+					const badge = () => (entry.isDir ? null : gitBadgeForPath(entry.path));
 					return (
 						<div>
 							<div class="group flex items-center pr-1">
@@ -434,7 +499,9 @@ export default function Sidebar(props: SidebarProps) {
 									class={`flex-1 min-w-0 flex items-center gap-1.5 py-1 pr-1 text-left text-xs truncate transition-colors rounded ${
 										isActive()
 											? "bg-[color-mix(in_srgb,var(--lw-jade)_18%,transparent)] text-[var(--lw-jade)] font-medium"
-											: "text-[var(--lw-text)] hover:bg-[var(--lw-bg-elevated)]"
+											: badge()
+												? `${badge()!.colorClass} hover:bg-[var(--lw-bg-elevated)]`
+												: "text-[var(--lw-text)] hover:bg-[var(--lw-bg-elevated)]"
 									}`}
 									title={entry.path}
 								>
@@ -455,7 +522,14 @@ export default function Sidebar(props: SidebarProps) {
 											<Folder class="w-3.5 h-3.5 shrink-0 text-[var(--lw-amber)]" />
 										)}
 									</Show>
-									<span class="truncate">{entry.name}</span>
+									<span class="truncate flex-1">{entry.name}</span>
+									<Show when={badge()}>
+										{(b) => (
+											<span class={`text-[9.5px] font-mono-code font-bold shrink-0 ${b().colorClass}`}>
+												{b().code}
+											</span>
+										)}
+									</Show>
 								</button>
 								<button
 									type="button"
@@ -501,6 +575,10 @@ export default function Sidebar(props: SidebarProps) {
 		{ id: "env-studio", label: "Workspace .env & Secrets Studio (秘鑰)", icon: ShieldCheck },
 		{ id: "port-process", label: "Local Ports & Process Monitor (海脈)", icon: Cpu },
 		{ id: "docker-studio", label: "Docker & Container Workbench (方舟)", icon: Container },
+		{ id: "cpp-diagnostics", label: "C++23 Pro Diagnostics, ASan, Modules & vcpkg (診脈)", icon: ShieldCheck },
+		{ id: "diagram-shader", label: "Diagrams, OpenAPI & GLSL Shader Studio (光影)", icon: Waypoints },
+		{ id: "infra-ops", label: "SSH / SFTP, Cron & Log Tail Ops (遠馭)", icon: Server },
+		{ id: "timeline-audit", label: "Local History, Deps Audit, GH PRs & LSP (鑑今)", icon: History },
 		{ id: "ai", label: "Longwang Oracle BYOK AI Chat (天機)", icon: MessageSquareCode },
 		{ id: "antigravity", label: "Antigravity ACP Agent (天行)", icon: Bot },
 		{ id: "search", label: "C++23 Sea Search (尋龍)", icon: Search },
@@ -537,6 +615,10 @@ export default function Sidebar(props: SidebarProps) {
 		"env-studio",
 		"port-process",
 		"docker-studio",
+		"cpp-diagnostics",
+		"diagram-shader",
+		"infra-ops",
+		"timeline-audit",
 		"ai",
 		"antigravity",
 	]);
@@ -620,6 +702,24 @@ export default function Sidebar(props: SidebarProps) {
 							</button>
 							<button
 								type="button"
+								title="Reveal Active File"
+								aria-label="Reveal Active File"
+								onClick={() => void revealActiveInExplorer()}
+								class="p-1 rounded hover:bg-[var(--lw-bg-elevated)] text-[var(--lw-muted)] hover:text-[var(--lw-jade)]"
+							>
+								<Crosshair class="w-3.5 h-3.5" />
+							</button>
+							<button
+								type="button"
+								title="Collapse All Folders"
+								aria-label="Collapse All Folders"
+								onClick={() => setExpandedDirs({})}
+								class="p-1 rounded hover:bg-[var(--lw-bg-elevated)] text-[var(--lw-muted)] hover:text-[var(--lw-amber)]"
+							>
+								<FolderMinus class="w-3.5 h-3.5" />
+							</button>
+							<button
+								type="button"
 								title="Refresh Tree"
 								aria-label="Refresh Tree"
 								onClick={() => void refreshTree()}
@@ -636,6 +736,15 @@ export default function Sidebar(props: SidebarProps) {
 								Open
 							</button>
 						</div>
+					</div>
+					<div class="px-2 py-1.5 border-b border-[var(--lw-border)]/60">
+						<input
+							type="text"
+							value={explorerFilter()}
+							onInput={(e) => setExplorerFilter(e.currentTarget.value)}
+							placeholder="Filter files by name…"
+							class="w-full px-2 py-1 text-[11px] rounded border border-[var(--lw-border)] bg-[var(--lw-bg-void)] outline-none focus:border-[var(--lw-jade)]"
+						/>
 					</div>
 					<div class="flex-1 overflow-y-auto lw-scroll py-1.5 px-1">
 						{renderTreeEntries(rootEntries(), 0)}
@@ -1063,6 +1172,7 @@ export default function Sidebar(props: SidebarProps) {
 								props.onApproveAgentTool("ai", approvalId, approved)
 							}
 							onInsertCode={props.onInsertAiCode}
+							onApplyDiff={props.onApplyDiffAiCode}
 							inlineAiEnabled={props.inlineAiEnabled}
 							onToggleInlineAi={props.onToggleInlineAi}
 							onInlineAiConfigChange={props.onInlineAiConfigChange}
@@ -1107,6 +1217,7 @@ export default function Sidebar(props: SidebarProps) {
 								props.onApproveAgentTool("acp", approvalId, approved)
 							}
 							onInsertCode={props.onInsertAiCode}
+							onApplyDiff={props.onApplyDiffAiCode}
 						/>
 					</StudioGate>
 				</Show>
@@ -1476,6 +1587,83 @@ export default function Sidebar(props: SidebarProps) {
 						<DockerWorkbenchPanel
 							workspaceRoot={props.workspaceRoot}
 							onRunInTerminal={props.onRunInTerminal}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "cpp-diagnostics"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-cpp-diagnostics")}
+						extensionId="longwang.ui-cpp-diagnostics-pro"
+						title="C++23 Pro Diagnostics"
+						description="ASan/UBSan runner & crash stack decoder, C++20/23 module dependency scanner, template error unwinder & vcpkg/Conan."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<CppDiagnosticsProPanel
+							workspaceRoot={props.workspaceRoot}
+							activeFile={props.activeFile}
+							cppStandard={props.cppStandard}
+							preferredCompilerId={props.preferredCompilerId}
+							onOpenFile={props.onOpenFile}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "diagram-shader"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-diagram-shader")}
+						extensionId="longwang.ui-diagram-shader"
+						title="Diagrams, OpenAPI & GLSL Shader Studio"
+						description="Live WebGL2 GLSL fragment shader canvas, OpenAPI endpoint explorer, and Mermaid flow edge viewer."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<DiagramShaderStudioPanel
+							activeFile={props.activeFile}
+							activeText={props.activeText}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "infra-ops"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-infra-ops")}
+						extensionId="longwang.ui-infra-ops"
+						title="SSH, Cron & Log Tail Ops"
+						description="SSH/SFTP profiles & command runner, 5-field cron schedule preview, and structured .log/.jsonl tailer."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<InfraOpsStudioPanel
+							workspaceRoot={props.workspaceRoot}
+							activeFile={props.activeFile}
+							onRunInTerminal={props.onRunInTerminal}
+							onToast={props.onToast}
+						/>
+					</StudioGate>
+				</Show>
+
+				<Show when={props.activeTab === "timeline-audit"}>
+					<StudioGate
+						enabled={props.hasStudioSlot("sidebar-timeline-audit")}
+						extensionId="longwang.ui-timeline-audit"
+						title="Timeline, Dependency Audit, GitHub & LSP"
+						description="Local SQLite file revision history, Cargo/npm/pip/vcpkg manifest audit, GitHub PRs/Issues, and LSP bridge diagnostics."
+						isPaidLicensed={props.isPaidLicensed}
+						onOpenLicenseModal={props.onOpenLicenseModal}
+						onOpenExtensionManager={props.onOpenExtensionManager}
+					>
+						<HistoryAuditCommunityPanel
+							workspaceRoot={props.workspaceRoot}
+							activeFile={props.activeFile}
+							onApplyActiveText={props.onApplyActiveText}
 							onToast={props.onToast}
 						/>
 					</StudioGate>

@@ -3,10 +3,13 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import {
 	AlertTriangle,
+	FileText,
 	Play,
+	Plus,
 	RotateCcw,
 	Terminal as TerminalIcon,
 	Trash2,
+	Wrench,
 	X,
 	Zap,
 } from "lucide-solid";
@@ -28,28 +31,43 @@ export interface TerminalPanelProps {
 	selectedShellId: string;
 	onSelectShell: (shellId: string) => void;
 	activeTheme?: LongwangTheme | null;
-	activeTab?: "terminal" | "problems" | "runner";
-	onTabChange?: (tab: "terminal" | "problems" | "runner") => void;
+	activeTab?: "terminal" | "problems" | "runner" | "output" | "debug-console";
+	onTabChange?: (tab: "terminal" | "problems" | "runner" | "output" | "debug-console") => void;
 	runnerEnabled?: boolean;
 	languageToolchains?: ResolvedLanguageToolchain[];
 	polyglotRunResult?: PolyglotRunResult | null;
 	polyglotRunning?: boolean;
 	onRunPolyglot?: () => Promise<void>;
+	outputLines?: string[];
+	onClearOutput?: () => void;
+	debugConsoleLines?: string[];
+	onDebugConsoleCmd?: (cmd: string) => Promise<void>;
 	onJumpToDiagnostic: (filePath: string, line: number, col: number) => void;
 	onClose: () => void;
 }
 
+interface TermSessionItem {
+	id: string;
+	label: string;
+	ptyId: number | null;
+	buffer: string;
+}
+
 export default function TerminalPanel(props: TerminalPanelProps) {
 	const [internalTab, setInternalTab] = createSignal<
-		"terminal" | "problems" | "runner"
+		"terminal" | "problems" | "runner" | "output" | "debug-console"
 	>("terminal");
 	const panelTab = () => props.activeTab ?? internalTab();
-	const setPanelTab = (tab: "terminal" | "problems" | "runner") => {
+	const setPanelTab = (tab: "terminal" | "problems" | "runner" | "output" | "debug-console") => {
 		setInternalTab(tab);
 		props.onTabChange?.(tab);
 	};
 
-	const [ptyId, setPtyId] = createSignal<number | null>(null);
+	const [sessions, setSessions] = createSignal<TermSessionItem[]>([]);
+	const [activeSessionId, setActiveSessionId] = createSignal<string>("");
+	const [debugCmdInput, setDebugCmdInput] = createSignal("");
+	const ptyId = () => sessions().find((s) => s.id === activeSessionId())?.ptyId ?? null;
+	let sessionCounter = 0;
 	let xtermHostEl!: HTMLDivElement;
 	let term: Terminal | undefined;
 	let fitAddon: FitAddon | undefined;
@@ -87,20 +105,38 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 		};
 	}
 
-	async function spawnPty(overrideShellId?: string) {
-		const prev = ptyId();
-		if (prev !== null) {
-			await hostRpc.ptyClose({ ptyId: prev });
-		}
+	async function spawnPty(overrideShellId?: string, createNewTab = false) {
 		fitAddon?.fit();
 		const cols = Math.max(40, term?.cols ?? 110);
 		const rows = Math.max(8, term?.rows ?? 22);
 		const targetShellId = overrideShellId ?? (props.selectedShellId || undefined);
 		const shellInfo = props.shells.find((s) => s.id === targetShellId);
+
+		let targetSid = activeSessionId();
+		if (createNewTab || !targetSid || sessions().length === 0) {
+			sessionCounter++;
+			targetSid = `term-${sessionCounter}`;
+			const label = shellInfo ? `${shellInfo.name.split(" ")[0]} #${sessionCounter}` : `Term #${sessionCounter}`;
+			setSessions((prev) => [...prev, { id: targetSid, label, ptyId: null, buffer: "" }]);
+			setActiveSessionId(targetSid);
+		} else {
+			const prevPty = sessions().find((s) => s.id === targetSid)?.ptyId ?? null;
+			if (prevPty !== null) {
+				await hostRpc.ptyClose({ ptyId: prevPty });
+			}
+			setSessions((prev) =>
+				prev.map((s) => (s.id === targetSid ? { ...s, ptyId: null, buffer: "" } : s)),
+			);
+		}
+
 		term?.reset();
-		if (shellInfo) {
-			term?.writeln(
-				`\x1b[36m[Four Seas ConPTY]\x1b[0m Spawning ${shellInfo.name} (${shellInfo.source}) — VT100 TUI Ready`,
+		const banner = shellInfo
+			? `\x1b[36m[Four Seas ConPTY]\x1b[0m Spawning ${shellInfo.name} (${shellInfo.source}) — VT100 TUI Ready\r\n`
+			: "";
+		if (banner) {
+			term?.write(banner);
+			setSessions((prev) =>
+				prev.map((s) => (s.id === targetSid ? { ...s, buffer: banner } : s)),
 			);
 		}
 		const res = await hostRpc.ptySpawn({
@@ -110,12 +146,40 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 			shellId: targetShellId,
 		});
 		if (res.ok) {
-			setPtyId(res.ptyId);
+			setSessions((prev) =>
+				prev.map((s) => (s.id === targetSid ? { ...s, ptyId: res.ptyId } : s)),
+			);
 			term?.focus();
 		} else {
-			term?.writeln(
-				`\x1b[31mFailed to spawn ConPTY: ${res.error ?? "unknown error"}\x1b[0m`,
-			);
+			const errLine = `\x1b[31mFailed to spawn ConPTY: ${res.error ?? "unknown error"}\x1b[0m\r\n`;
+			term?.write(errLine);
+		}
+	}
+
+	function switchTerminalSession(sid: string) {
+		if (sid === activeSessionId()) return;
+		const next = sessions().find((s) => s.id === sid);
+		if (!next) return;
+		setActiveSessionId(sid);
+		term?.reset();
+		if (next.buffer) term?.write(next.buffer);
+		term?.focus();
+	}
+
+	async function closeTerminalSession(sid: string) {
+		const target = sessions().find((s) => s.id === sid);
+		if (target?.ptyId !== null && target?.ptyId !== undefined) {
+			await hostRpc.ptyClose({ ptyId: target.ptyId });
+		}
+		const remaining = sessions().filter((s) => s.id !== sid);
+		setSessions(remaining);
+		if (remaining.length === 0) {
+			await spawnPty(undefined, true);
+		} else if (activeSessionId() === sid) {
+			const fallback = remaining[remaining.length - 1];
+			setActiveSessionId(fallback.id);
+			term?.reset();
+			if (fallback.buffer) term?.write(fallback.buffer);
 		}
 	}
 
@@ -136,6 +200,36 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 		term.open(xtermHostEl);
 		applyTerminalTheme(props.activeTheme);
 		fitAddon.fit();
+
+		const linkDisposable = term.registerLinkProvider({
+			provideLinks(bufferLineNumber, callback) {
+				const lineText = term?.buffer.active.getLine(bufferLineNumber - 1)?.translateToString(true) ?? "";
+				const regex = /((?:[A-Za-z]:[\\/])?[\w./\\-]+\.(?:cpp|cc|cxx|hpp|h|c|rs|go|py|ts|tsx|js|jsx|zig|cs|java|dart|kt|ex|lua|json|yaml|yml|md)):(\d+)(?::(\d+))?/g;
+				const links: Array<{
+					range: { start: { x: number; y: number }; end: { x: number; y: number } };
+					text: string;
+					activate: () => void;
+				}> = [];
+				let m: RegExpExecArray | null;
+				while ((m = regex.exec(lineText)) !== null) {
+					const rawPath = m[1];
+					const lineNum = Math.max(1, Number.parseInt(m[2], 10) || 1);
+					const colNum = Math.max(1, Number.parseInt(m[3] ?? "1", 10) || 1);
+					const resolved = /^[A-Za-z]:[\\/]/.test(rawPath) || rawPath.startsWith("/")
+						? rawPath
+						: `${props.workspaceRoot.replace(/[\\/]+$/, "")}/${rawPath.replace(/^\.[\\/]/, "")}`;
+					links.push({
+						range: {
+							start: { x: m.index + 1, y: bufferLineNumber },
+							end: { x: m.index + m[0].length, y: bufferLineNumber },
+						},
+						text: m[0],
+						activate: () => props.onJumpToDiagnostic(resolved, lineNum, colNum),
+					});
+				}
+				callback(links.length > 0 ? links : undefined);
+			},
+		});
 
 		const dataSub = term.onData((data) => {
 			const id = ptyId();
@@ -161,29 +255,44 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 		resizeObserver.observe(xtermHostEl);
 
 		const unsubOut = onPtyOutput((payload) => {
-			if (payload.ptyId !== ptyId()) return;
-			term?.write(payload.data);
+			setSessions((prev) =>
+				prev.map((s) => {
+					if (s.ptyId !== payload.ptyId) return s;
+					const nextBuf = s.buffer + payload.data;
+					return {
+						...s,
+						buffer: nextBuf.length > 60_000 ? nextBuf.slice(-45_000) : nextBuf,
+					};
+				}),
+			);
+			if (payload.ptyId === ptyId()) {
+				term?.write(payload.data);
+			}
 		});
 
 		const unsubExit = onPtyExit((payload) => {
 			if (payload.ptyId === ptyId()) {
 				term?.writeln("\r\n\x1b[33m[ConPTY session exited]\x1b[0m");
-				setPtyId(null);
 			}
+			setSessions((prev) =>
+				prev.map((s) => (s.ptyId === payload.ptyId ? { ...s, ptyId: null } : s)),
+			);
 		});
 
-		void spawnPty();
+		void spawnPty(undefined, true);
 
 		onCleanup(() => {
+			linkDisposable.dispose();
 			dataSub.dispose();
 			resizeSub.dispose();
 			resizeObserver?.disconnect();
 			unsubOut();
 			unsubExit();
 			term?.dispose();
-			const id = ptyId();
-			if (id !== null) {
-				void hostRpc.ptyClose({ ptyId: id });
+			for (const sess of sessions()) {
+				if (sess.ptyId !== null) {
+					void hostRpc.ptyClose({ ptyId: sess.ptyId });
+				}
 			}
 		});
 	});
@@ -267,10 +376,71 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 							<span>Polyglot Runner</span>
 						</button>
 					</Show>
+					<button
+						type="button"
+						onClick={() => setPanelTab("output")}
+						class={`flex items-center gap-1.5 py-1 border-b-2 transition-colors ${
+							panelTab() === "output"
+								? "border-[var(--lw-jade)] text-[var(--lw-jade)] font-medium"
+								: "border-transparent text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+						}`}
+					>
+						<FileText class="w-3.5 h-3.5" />
+						<span>Output ({props.outputLines?.length ?? 0})</span>
+					</button>
+					<button
+						type="button"
+						onClick={() => setPanelTab("debug-console")}
+						class={`flex items-center gap-1.5 py-1 border-b-2 transition-colors ${
+							panelTab() === "debug-console"
+								? "border-[var(--lw-amber)] text-[var(--lw-amber)] font-medium"
+								: "border-transparent text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+						}`}
+					>
+						<Wrench class="w-3.5 h-3.5" />
+						<span>Debug Console</span>
+					</button>
 				</div>
 
-				<div class="flex items-center gap-1.5">
+				<div class="flex items-center gap-1.5 flex-wrap">
 					<Show when={panelTab() === "terminal"}>
+						<div class="flex items-center gap-1 mr-1">
+							<For each={sessions()}>
+								{(sess) => (
+									<div
+										class={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono-code border cursor-pointer ${
+											sess.id === activeSessionId()
+												? "border-[var(--lw-jade)] bg-[var(--lw-jade)]/15 text-[var(--lw-jade)]"
+												: "border-[var(--lw-border)] text-[var(--lw-muted)] hover:text-[var(--lw-text)]"
+										}`}
+										onClick={() => switchTerminalSession(sess.id)}
+									>
+										<span>{sess.label}</span>
+										<Show when={sessions().length > 1}>
+											<button
+												type="button"
+												onClick={(e) => {
+													e.stopPropagation();
+													void closeTerminalSession(sess.id);
+												}}
+												class="hover:text-[var(--lw-cinnabar)]"
+												title="Close terminal tab"
+											>
+												<X class="w-2.5 h-2.5" />
+											</button>
+										</Show>
+									</div>
+								)}
+							</For>
+							<button
+								type="button"
+								onClick={() => void spawnPty(undefined, true)}
+								title="New ConPTY Terminal Tab"
+								class="p-1 rounded border border-[var(--lw-border)] hover:border-[var(--lw-jade)] text-[var(--lw-jade)]"
+							>
+								<Plus class="w-3 h-3" />
+							</button>
+						</div>
 						{/* Helpful clickable TUI control keys alongside direct full-keyboard input */}
 						<div class="hidden sm:flex items-center gap-0.5 mr-1">
 							<button
@@ -492,6 +662,74 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 							</div>
 						</div>
 					</Show>
+				</div>
+			</Show>
+
+			<Show when={panelTab() === "output"}>
+				<div class="flex-1 min-h-0 flex flex-col bg-[var(--lw-bg-void)]/80">
+					<div class="px-3 py-1 border-b border-[var(--lw-border)]/60 flex items-center justify-between text-[10px] text-[var(--lw-muted)]">
+						<span>IDE & Build Output Log</span>
+						<Show when={props.onClearOutput}>
+							<button
+								type="button"
+								onClick={() => props.onClearOutput?.()}
+								class="px-2 py-0.5 rounded lw-btn-theme hover:text-[var(--lw-cinnabar)]"
+							>
+								Clear Output
+							</button>
+						</Show>
+					</div>
+					<div class="flex-1 min-h-0 overflow-y-auto lw-scroll p-3 font-mono-code text-[11px] space-y-0.5">
+						<Show
+							when={(props.outputLines?.length ?? 0) > 0}
+							fallback={<div class="text-[var(--lw-muted)]">No output events logged yet.</div>}
+						>
+							<For each={props.outputLines ?? []}>
+								{(line) => <div class="whitespace-pre-wrap text-[var(--lw-text)]">{line}</div>}
+							</For>
+						</Show>
+					</div>
+				</div>
+			</Show>
+
+			<Show when={panelTab() === "debug-console"}>
+				<div class="flex-1 min-h-0 flex flex-col bg-[var(--lw-bg-void)]/85">
+					<div class="flex-1 min-h-0 overflow-y-auto lw-scroll p-3 font-mono-code text-[11px] space-y-1">
+						<Show
+							when={(props.debugConsoleLines?.length ?? 0) > 0}
+							fallback={
+								<div class="text-[var(--lw-muted)]">
+									Start a GDB/MI debug session (`Shift+F5`) to evaluate expressions or send MI commands here.
+								</div>
+							}
+						>
+							<For each={props.debugConsoleLines ?? []}>
+								{(line) => <div class="whitespace-pre-wrap text-[var(--lw-jade)]">{line}</div>}
+							</For>
+						</Show>
+					</div>
+					<form
+						onSubmit={(e) => {
+							e.preventDefault();
+							const cmd = debugCmdInput().trim();
+							if (!cmd || !props.onDebugConsoleCmd) return;
+							setDebugCmdInput("");
+							void props.onDebugConsoleCmd(cmd);
+						}}
+						class="px-3 py-1.5 border-t border-[var(--lw-border)] flex items-center gap-2"
+					>
+						<span class="text-xs font-mono-code text-[var(--lw-amber)]">(gdb)</span>
+						<input
+							type="text"
+							value={debugCmdInput()}
+							onInput={(e) => setDebugCmdInput(e.currentTarget.value)}
+							placeholder="Enter expression or GDB/MI command (e.g., p myVar, info locals, bt)..."
+							class="flex-1 bg-transparent text-xs font-mono-code outline-none text-[var(--lw-text)]"
+						/>
+						<button type="submit" class="px-2 py-0.5 rounded lw-btn-theme text-[11px]">
+							Eval
+						</button>
+					</form>
 				</div>
 			</Show>
 		</section>
