@@ -1,6 +1,8 @@
 import {
 	ArrowLeft,
 	ArrowRight,
+	BookOpenText,
+	Bug,
 	ChevronDown,
 	ChevronLeft,
 	ChevronRight,
@@ -11,11 +13,13 @@ import {
 	Layers,
 	Pin,
 	PinOff,
+	Play,
 	RotateCcw,
 	Rows2,
 	X,
 } from "lucide-solid";
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { isCppSourceOrHeader, isMarkdownFile } from "../../shared/ideTypes";
 import type { CppSymbolItem } from "../../shared/rpcSchema";
 
 export interface EditorTabView {
@@ -51,6 +55,9 @@ export interface EditorTabsBarProps {
 	onOpenInSplit?: (path: string) => void;
 	canReopenClosed?: boolean;
 	onReopenClosed?: () => void;
+	onRunCppFile?: (path: string) => void;
+	onDebugCppFile?: (path: string) => void;
+	onOpenMarkdownPreview?: (path: string) => void;
 	rightControls?: JSX.Element;
 }
 
@@ -607,6 +614,49 @@ export default function EditorTabsBar(props: EditorTabsBarProps) {
 							>
 								<Columns2 class="w-3.5 h-3.5 text-[var(--lw-jade)]" />
 								<span>Open to Side (Split Pane)</span>
+							</button>
+						</Show>
+						<Show when={isCppSourceOrHeader(ct().path) && (props.onRunCppFile || props.onDebugCppFile)}>
+							<div class="my-1 border-t border-[var(--lw-border)]/60" />
+							<Show when={props.onRunCppFile}>
+								<button
+									type="button"
+									onClick={() => {
+										props.onRunCppFile?.(ct().path);
+										setContextMenu(null);
+									}}
+									class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] flex items-center gap-2 text-[var(--lw-amber)]"
+								>
+									<Play class="w-3.5 h-3.5" />
+									<span>Run C/C++ File (Dragon Kiln)</span>
+								</button>
+							</Show>
+							<Show when={props.onDebugCppFile}>
+								<button
+									type="button"
+									onClick={() => {
+										props.onDebugCppFile?.(ct().path);
+										setContextMenu(null);
+									}}
+									class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] flex items-center gap-2 text-rose-400"
+								>
+									<Bug class="w-3.5 h-3.5" />
+									<span>Debug C/C++ File (GDB/MI)</span>
+								</button>
+							</Show>
+						</Show>
+						<Show when={isMarkdownFile(ct().path) && props.onOpenMarkdownPreview}>
+							<div class="my-1 border-t border-[var(--lw-border)]/60" />
+							<button
+								type="button"
+								onClick={() => {
+									props.onOpenMarkdownPreview?.(ct().path);
+									setContextMenu(null);
+								}}
+								class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] flex items-center gap-2 text-[var(--lw-jade)]"
+							>
+								<BookOpenText class="w-3.5 h-3.5" />
+								<span>Render Markdown Side-by-Side</span>
 							</button>
 						</Show>
 						<Show when={props.canReopenClosed && props.onReopenClosed}>

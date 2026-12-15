@@ -64,6 +64,8 @@ export interface AntigravityPanelProps {
 	onApprove: (approvalId: string, approved: boolean) => void;
 	onInsertCode?: (code: string) => void;
 	onApplyDiff?: (code: string) => void;
+	onInspectWriteDiff?: (write: import("../../shared/aiTypes").AiWriteRecord) => void;
+	onReviewAllWrites?: (writes: import("../../shared/aiTypes").AiWriteRecord[]) => void;
 }
 
 export default function AntigravityPanel(props: AntigravityPanelProps) {
@@ -339,6 +341,8 @@ export default function AntigravityPanel(props: AntigravityPanelProps) {
 									message={msg}
 									onInsertCode={props.onInsertCode}
 									onApplyDiff={props.onApplyDiff}
+									onInspectWriteDiff={props.onInspectWriteDiff}
+									onReviewAllWrites={props.onReviewAllWrites}
 								/>
 							)
 						}

@@ -17,6 +17,7 @@ import type {
 	AiChatMessage,
 	AiPendingApproval,
 	AiToolCallRecord,
+	AiWriteRecord,
 	WorkspaceArchivedChat,
 } from "../../shared/aiTypes";
 import MarkdownView from "./MarkdownView";
@@ -27,6 +28,8 @@ export function AssistantMessageBubble(props: {
 	liveToolCalls?: AiToolCallRecord[];
 	onInsertCode?: (code: string) => void;
 	onApplyDiff?: (code: string) => void;
+	onInspectWriteDiff?: (write: AiWriteRecord) => void;
+	onReviewAllWrites?: (writes: AiWriteRecord[]) => void;
 }) {
 	const [reasoningOpen, setReasoningOpen] = createSignal<boolean>(Boolean(props.isLiveStreaming));
 	// Requirement: Write & Command Call Summary MUST be minimized by default at the end of a query run.
@@ -118,42 +121,76 @@ export function AssistantMessageBubble(props: {
 
 			<Show when={hasSummary()}>
 				<div class="lw-ai-summary-card rounded-[var(--lw-radius)] overflow-hidden mt-2">
-					<button
-						type="button"
-						onClick={() => setSummaryOpen((v) => !v)}
-						class="w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--lw-amber)] hover:bg-white/5 cursor-pointer"
-					>
-						<span class="flex items-center gap-1.5">
-							{summaryOpen() ? (
-								<ChevronDown class="w-3.5 h-3.5" />
-							) : (
-								<ChevronRight class="w-3.5 h-3.5" />
-							)}
-							<span>Write &amp; Command Summary</span>
-						</span>
-						<span class="text-[10px] text-[var(--lw-text-muted)]">
-							{writes().length} write(s) · {commands().length} cmd(s)
-						</span>
-					</button>
+					<div class="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--lw-amber)] hover:bg-white/5">
+						<button
+							type="button"
+							onClick={() => setSummaryOpen((v) => !v)}
+							class="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
+						>
+							<span class="flex items-center gap-1.5 truncate">
+								{summaryOpen() ? (
+									<ChevronDown class="w-3.5 h-3.5 shrink-0" />
+								) : (
+									<ChevronRight class="w-3.5 h-3.5 shrink-0" />
+								)}
+								<span class="truncate">Write &amp; Command Summary</span>
+							</span>
+							<span class="text-[10px] text-[var(--lw-text-muted)] shrink-0">
+								{writes().length} write(s) · {commands().length} cmd(s)
+							</span>
+						</button>
+						<Show when={writes().length > 0 && props.onReviewAllWrites}>
+							<button
+								type="button"
+								onClick={(e) => {
+									e.stopPropagation();
+									props.onReviewAllWrites?.(writes());
+								}}
+								title="Open file-by-file diff review of all writes in the editor canvas"
+								class="px-2 py-0.5 rounded bg-[var(--lw-jade)]/20 border border-[var(--lw-jade)]/60 text-[var(--lw-jade)] hover:bg-[var(--lw-jade)]/30 text-[10px] font-semibold shrink-0"
+							>
+								Review
+							</button>
+						</Show>
+					</div>
 
 					<Show when={summaryOpen()}>
 						<div class="px-2.5 pb-2.5 pt-1.5 border-t border-[var(--lw-border)]/60 space-y-2 text-[11px]">
 							<Show when={writes().length > 0}>
 								<div class="space-y-1">
-									<div class="text-[10px] uppercase tracking-wider text-[var(--lw-jade)] font-semibold">
-										File Writes ({writes().length})
+									<div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-[var(--lw-jade)] font-semibold">
+										<span>File Writes ({writes().length})</span>
+										<Show when={props.onReviewAllWrites}>
+											<button
+												type="button"
+												onClick={() => props.onReviewAllWrites?.(writes())}
+												class="text-[var(--lw-amber)] hover:underline lowercase font-normal"
+											>
+												review all in editor →
+											</button>
+										</Show>
 									</div>
 									<For each={writes()}>
 										{(w) => (
-											<div class="px-2 py-1 rounded bg-[var(--lw-bg-void)]/75 border border-[var(--lw-border)] flex items-center justify-between gap-2">
+											<button
+												type="button"
+												onClick={() => props.onInspectWriteDiff?.(w)}
+												title="Click to inspect diff in editor canvas"
+												class="w-full px-2 py-1 rounded bg-[var(--lw-bg-void)]/75 border border-[var(--lw-border)] hover:border-[var(--lw-jade)] flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+											>
 												<span class="flex items-center gap-1.5 font-mono-code truncate">
 													<FileEdit class="w-3 h-3 text-[var(--lw-jade)] shrink-0" />
 													<span class="truncate">{w.filePath}</span>
 												</span>
-												<span class="text-[10px] px-1.5 py-0.2 rounded bg-[var(--lw-jade)]/15 text-[var(--lw-jade)] shrink-0">
-													{w.action}
+												<span class="flex items-center gap-1 shrink-0">
+													<span class="text-[9.5px] px-1.5 py-0.2 rounded bg-[var(--lw-amber)]/15 text-[var(--lw-amber)]">
+														Diff
+													</span>
+													<span class="text-[10px] px-1.5 py-0.2 rounded bg-[var(--lw-jade)]/15 text-[var(--lw-jade)]">
+														{w.action}
+													</span>
 												</span>
-											</div>
+											</button>
 										)}
 									</For>
 								</div>

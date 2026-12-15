@@ -189,6 +189,24 @@ export default function InfraOpsStudioPanel(props: InfraOpsStudioPanelProps) {
 							</button>
 							<button
 								type="button"
+								onClick={async () => {
+									if (!sshHost().trim()) return;
+									const r = await hostRpc.studioSshRun({
+										host: sshHost(),
+										port: sshPort(),
+										username: sshUser(),
+										keyPath: sshKey() || undefined,
+										command: "ls -la",
+									});
+									setSshOut(r.output || `Exit ${r.exitCode}`);
+								}}
+								class="px-2 py-1 rounded lw-btn-theme text-[11px]"
+								title="List Remote Home Directory (SFTP/SSH ls -la)"
+							>
+								List Remote Dir
+							</button>
+							<button
+								type="button"
 								onClick={() => {
 									if (!sshHost().trim()) return;
 									const keyPart = sshKey().trim() ? `-i "${sshKey().trim()}" ` : "";

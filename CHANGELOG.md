@@ -2,6 +2,20 @@
 
 All notable changes to **Longwang (龍王)** are documented in this file.
 
+## [0.6.1] - 2026-12-15
+
+### Added
+- **In-Canvas Industry-Grade Diff UI & AI/Antigravity Write Review (`EditorDiffCanvas.tsx`, `AiMessageCards.tsx`, `App.tsx`)**:
+  - Built `EditorDiffCanvas` powered by `@codemirror/merge` directly inside the main editor canvas with **Side-by-Side** & **Unified** toggle, **Fold Unchanged** toggle, `+added / -removed` line counters, **Open File**, **Revert**, and **Multi-File Stepper** (`1 / N`).
+  - Wired both **Longwang Oracle (BYOK)** and **Antigravity ACP**: clicking any file write row opens its live diff in the editor canvas, and the minimizable **Write & Command Summary** report now includes a **Review** button that launches a full file-by-file multi-diff review session in the editor canvas.
+- **File-Type-Aware Right-Click Context Menus (`CodeMirrorPane.tsx`, `EditorTabsBar.tsx`, `Sidebar.tsx`, `ideTypes.ts`)**:
+  - Added **Run C/C++ File (Dragon Kiln)** and **Debug C/C++ File (GDB/MI)** context menu actions exclusively on C/C++ source/header files (`.c`, `.cpp`, `.cc`, `.cxx`, `.h`, `.hpp`, `.hxx`, `.ixx`, `.cppm`) across the Editor, Tab bar, and File Explorer.
+  - Added **Render Markdown Side-by-Side** context menu action exclusively on Markdown files (`.md`, `.mdx`, `.markdown`), opening a live-synced rendered `MarkdownView` split right inside the editor canvas.
+  - Added native themed right-click context menu on the CodeMirror editor surface (`Go to Definition`, `Find References`, `Format Document`, plus file-type actions).
+- **Clean Terminal Exit & SSH Directory Listing (`TerminalPanel.tsx`, `InfraOpsStudioPanel.tsx`)**:
+  - Running `exit` in any ConPTY shell profile now cleanly closes that terminal tab (switching to an adjacent live tab if open, or cleanly hiding the bottom terminal drawer when the last shell exits).
+  - Added **List Remote Dir (`ls -la`)** quick browser action to the SSH/SFTP panel and `Escape` dismissal for Zen Mode / Diff Canvas.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

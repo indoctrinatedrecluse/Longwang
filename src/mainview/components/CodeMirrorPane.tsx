@@ -47,6 +47,7 @@ import type {
 	ResolvedGrammarBinding,
 	ResolvedSnippetEntry,
 } from "../../shared/extensionTypes";
+import { isCppSourceOrHeader, isMarkdownFile } from "../../shared/ideTypes";
 import type { CppSymbolItem, LspDiagnostic } from "../../shared/rpcSchema";
 import type { LongwangTheme } from "../../shared/themeTypes";
 import { abyssalHighlightStyle, resolveLanguage } from "../lib/cmLanguage";
@@ -115,6 +116,10 @@ export interface CodeMirrorPaneProps {
 	onGoToDefinition?: (symbol: string) => void;
 	onFindReferences?: (symbol: string) => void;
 	onRenameSymbol?: (symbol: string) => void;
+	onFormatDocument?: () => void;
+	onRunCppFile?: (path: string) => void;
+	onDebugCppFile?: (path: string) => void;
+	onOpenMarkdownPreview?: (path: string) => void;
 	onToggleBreakpoint?: (line: number) => void;
 	onRequestInlineCompletion?: (params: {
 		filePath: string;
@@ -147,6 +152,7 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 	let suppressUpdate = false;
 	const [syntaxSettled, setSyntaxSettled] = createSignal(false);
 	const [stickyScopes, setStickyScopes] = createSignal<StickyScopeHeader[]>([]);
+	const [editorCtxMenu, setEditorCtxMenu] = createSignal<{ x: number; y: number } | null>(null);
 	let settleTimer: ReturnType<typeof setTimeout> | undefined;
 	let inlineTimer: ReturnType<typeof setTimeout> | undefined;
 	let inlineSeq = 0;
@@ -493,9 +499,12 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 			parent: hostEl,
 		});
 		const onScroll = () => updateStickyScopes();
+		const closeCtx = () => setEditorCtxMenu(null);
 		view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
+		window.addEventListener("click", closeCtx);
 		onCleanup(() => {
 			view?.scrollDOM.removeEventListener("scroll", onScroll);
+			window.removeEventListener("click", closeCtx);
 		});
 		scheduleSyntaxSettle();
 	});
@@ -724,7 +733,101 @@ export default function CodeMirrorPane(props: CodeMirrorPaneProps) {
 					</For>
 				</div>
 			</Show>
-			<div ref={hostEl} class="flex-1 min-h-0 w-full overflow-hidden" />
+			<div
+				ref={hostEl}
+				onContextMenu={(e) => {
+					e.preventDefault();
+					setEditorCtxMenu({ x: e.clientX, y: e.clientY });
+				}}
+				class="flex-1 min-h-0 w-full overflow-hidden"
+			/>
+			<Show when={editorCtxMenu()}>
+				{(pos) => (
+					<div
+						onClick={(e) => e.stopPropagation()}
+						style={{ left: `${pos().x}px`, top: `${pos().y}px` }}
+						class="fixed z-[95] w-60 rounded-[var(--lw-radius)] border border-[var(--lw-menu-border)] bg-[var(--lw-menu-bg)] py-1 shadow-2xl text-xs backdrop-blur-xl"
+					>
+						<button
+							type="button"
+							onClick={() => {
+								if (view) triggerGoToDefinition(view);
+								setEditorCtxMenu(null);
+							}}
+							class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] flex items-center justify-between"
+						>
+							<span>Go to Definition</span>
+							<span class="text-[10px] text-[var(--lw-muted)]">F12</span>
+						</button>
+						<Show when={props.onFindReferences}>
+							<button
+								type="button"
+								onClick={() => {
+									if (view) triggerFindReferences(view);
+									setEditorCtxMenu(null);
+								}}
+								class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] flex items-center justify-between"
+							>
+								<span>Find References</span>
+								<span class="text-[10px] text-[var(--lw-muted)]">Shift+F12</span>
+							</button>
+						</Show>
+						<Show when={props.onFormatDocument}>
+							<button
+								type="button"
+								onClick={() => {
+									props.onFormatDocument?.();
+									setEditorCtxMenu(null);
+								}}
+								class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] flex items-center justify-between"
+							>
+								<span>Format Document</span>
+								<span class="text-[10px] text-[var(--lw-muted)]">Shift+Alt+F</span>
+							</button>
+						</Show>
+						<Show when={isCppSourceOrHeader(props.filePath) && (props.onRunCppFile || props.onDebugCppFile)}>
+							<div class="my-1 border-t border-[var(--lw-border)]/60" />
+							<Show when={props.onRunCppFile}>
+								<button
+									type="button"
+									onClick={() => {
+										props.onRunCppFile?.(props.filePath);
+										setEditorCtxMenu(null);
+									}}
+									class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] text-[var(--lw-amber)]"
+								>
+									Run C/C++ File (Dragon Kiln)
+								</button>
+							</Show>
+							<Show when={props.onDebugCppFile}>
+								<button
+									type="button"
+									onClick={() => {
+										props.onDebugCppFile?.(props.filePath);
+										setEditorCtxMenu(null);
+									}}
+									class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] text-rose-400"
+								>
+									Debug C/C++ File (GDB/MI)
+								</button>
+							</Show>
+						</Show>
+						<Show when={isMarkdownFile(props.filePath) && props.onOpenMarkdownPreview}>
+							<div class="my-1 border-t border-[var(--lw-border)]/60" />
+							<button
+								type="button"
+								onClick={() => {
+									props.onOpenMarkdownPreview?.(props.filePath);
+									setEditorCtxMenu(null);
+								}}
+								class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] text-[var(--lw-jade)]"
+							>
+								Render Markdown Side-by-Side
+							</button>
+						</Show>
+					</div>
+				)}
+			</Show>
 		</div>
 	);
 }

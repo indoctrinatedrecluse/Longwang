@@ -54,6 +54,7 @@ import type {
 	AiProviderMeta,
 	AiThreadSummary,
 	AiToolCallRecord,
+	AiWriteRecord,
 	WorkspaceArchivedChat,
 } from "../shared/aiTypes";
 import AboutModal from "./components/AboutModal";
@@ -63,6 +64,8 @@ import CodeMirrorPane, {
 	type IncrementalChange,
 } from "./components/CodeMirrorPane";
 import CommandPalette, { type PaletteCommand } from "./components/CommandPalette";
+import EditorDiffCanvas, { type EditorDiffItem } from "./components/EditorDiffCanvas";
+import MarkdownView from "./components/MarkdownView";
 import DiffMergeModal from "./components/DiffMergeModal";
 import DocsModal from "./components/DocsModal";
 import EditorTabsBar from "./components/EditorTabsBar";
@@ -192,6 +195,12 @@ export default function App() {
 	const [indentWithTabs, setIndentWithTabs] = createSignal(false);
 	const [stickyScroll, setStickyScroll] = createSignal(true);
 	const [aiDiffDraft, setAiDiffDraft] = createSignal<string | null>(null);
+	const [diffCanvasState, setDiffCanvasState] = createSignal<{
+		title: string;
+		items: EditorDiffItem[];
+		initialIndex?: number;
+	} | null>(null);
+	const [markdownPreviewPath, setMarkdownPreviewPath] = createSignal<string | null>(null);
 	const [polyglotRunResult, setPolyglotRunResult] = createSignal<PolyglotRunResult | null>(null);
 	const [polyglotRunning, setPolyglotRunning] = createSignal(false);
 	const [breakpointsByFile, setBreakpointsByFile] = createSignal<Record<string, number[]>>({});
@@ -893,6 +902,95 @@ export default function App() {
 		for (const p of res.paths) {
 			await openFile(p);
 		}
+	}
+
+	async function formatActiveDocument() {
+		const tab = activeTab();
+		if (!tab) return;
+		const res = await hostRpc.studioFormatDocument({
+			filePath: tab.path,
+			text: tab.text,
+			rootPath: workspaceRoot(),
+		});
+		if (res.changed) {
+			applyExternalTextToActive(res.formatted);
+			showToast(`Formatted with ${res.formatterUsed}`);
+		} else {
+			showToast(
+				res.formatterUsed === "none" ? "No formatter detected for this file type" : "Already formatted",
+			);
+		}
+	}
+
+	async function runCppFileByPath(filePath: string) {
+		await openFile(filePath);
+		setDiffCanvasState(null);
+		await handleUnifiedCppRun();
+	}
+
+	async function debugCppFileByPath(filePath: string) {
+		await openFile(filePath);
+		setDiffCanvasState(null);
+		await handleStartDebug();
+	}
+
+	async function openMarkdownPreviewSideBySide(filePath: string) {
+		await openFile(filePath);
+		setDiffCanvasState(null);
+		setMarkdownPreviewPath(filePath);
+	}
+
+	async function resolveWriteToDiffItem(w: AiWriteRecord): Promise<EditorDiffItem> {
+		const root = workspaceRoot().replace(/[\\/]+$/, "");
+		const sep = workspaceRoot().includes("\\") ? "\\" : "/";
+		const absPath = /^[A-Za-z]:[\\/]|^\//.test(w.filePath)
+			? w.filePath
+			: root
+				? `${root}${sep}${w.filePath.replace(/^[\\/]+/, "")}`
+				: w.filePath;
+		let afterText = w.afterText;
+		if (afterText === undefined) {
+			const openRes = await hostRpc.openFile({ path: absPath });
+			afterText = openRes.ok ? openRes.text : "";
+		}
+		let beforeText = w.beforeText;
+		if (beforeText === undefined) {
+			if (w.action === "created") {
+				beforeText = "";
+			} else {
+				const rootNorm = workspaceRoot().replace(/\\/g, "/").replace(/\/$/, "");
+				const norm = absPath.replace(/\\/g, "/");
+				const rel = norm.startsWith(`${rootNorm}/`) ? norm.slice(rootNorm.length + 1) : w.filePath;
+				const head = await hostRpc.gitShowHead({ rootPath: workspaceRoot(), relPath: rel });
+				beforeText = head.ok ? head.text : "";
+			}
+		}
+		return {
+			filePath: absPath,
+			action: w.action,
+			summary: w.summary,
+			beforeText,
+			afterText,
+		};
+	}
+
+	async function openWriteDiffInCanvas(w: AiWriteRecord) {
+		const item = await resolveWriteToDiffItem(w);
+		setDiffCanvasState({
+			title: `AI Write Diff — ${item.filePath.split(/[/\\]/).pop()}`,
+			items: [item],
+			initialIndex: 0,
+		});
+	}
+
+	async function openRunReviewDiffInCanvas(writes: AiWriteRecord[]) {
+		if (!writes.length) return;
+		const items = await Promise.all(writes.map((w) => resolveWriteToDiffItem(w)));
+		setDiffCanvasState({
+			title: `AI Run Review (${items.length} file${items.length === 1 ? "" : "s"})`,
+			items,
+			initialIndex: 0,
+		});
 	}
 
 	async function reopenClosedTab() {
@@ -1959,6 +2057,16 @@ export default function App() {
 				return;
 			}
 			const key = e.key.toLowerCase();
+			if (e.key === "Escape") {
+				if (diffCanvasState()) {
+					setDiffCanvasState(null);
+					return;
+				}
+				if (zenMode()) {
+					setZenMode(false);
+					return;
+				}
+			}
 			if (e.key === "F1") {
 				e.preventDefault();
 				void openUnifiedPalette(">");
@@ -2176,7 +2284,7 @@ export default function App() {
 				visible={splashVisible()}
 				stage={splashStage()}
 				progress={splashProgress()}
-				version={updateResult()?.currentVersion ?? "0.6.0"}
+				version={updateResult()?.currentVersion ?? "0.6.1"}
 			/>
 
 			{/* Still-by-default & Cyclical Video/Still Dragon Palace Backdrop */}
@@ -2811,9 +2919,31 @@ export default function App() {
 								showToast(`Inserted snippet into ${tab.name}`);
 							}}
 							onApplyDiffAiCode={(code) => {
-								setAiDiffDraft(code);
-								setDiffModalOpen(true);
+								const tab = activeTab();
+								if (!tab) {
+									setAiDiffDraft(code);
+									setDiffModalOpen(true);
+									return;
+								}
+								setDiffCanvasState({
+									title: `AI Proposed Diff — ${tab.name}`,
+									items: [
+										{
+											filePath: tab.path,
+											action: "edited",
+											summary: "Proposed AI snippet vs current buffer",
+											beforeText: tab.text,
+											afterText: code,
+										},
+									],
+									initialIndex: 0,
+								});
 							}}
+							onInspectAiWriteDiff={(w) => void openWriteDiffInCanvas(w)}
+							onReviewAiRunWrites={(ws) => void openRunReviewDiffInCanvas(ws)}
+							onRunCppFile={(fp) => void runCppFileByPath(fp)}
+							onDebugCppFile={(fp) => void debugCppFileByPath(fp)}
+							onOpenMarkdownPreview={(fp) => void openMarkdownPreviewSideBySide(fp)}
 							inlineAiEnabled={inlineAiEnabled()}
 							onToggleInlineAi={(enabled, pid, mid) => {
 								setInlineAiEnabled(enabled);
@@ -2898,6 +3028,9 @@ export default function App() {
 							}}
 							canReopenClosed={closedTabsStack().length > 0}
 							onReopenClosed={() => void reopenClosedTab()}
+							onRunCppFile={(fp) => void runCppFileByPath(fp)}
+							onDebugCppFile={(fp) => void debugCppFileByPath(fp)}
+							onOpenMarkdownPreview={(fp) => void openMarkdownPreviewSideBySide(fp)}
 							rightControls={
 								<div class="flex flex-wrap items-center gap-1 px-2 py-1 border-l border-[var(--lw-border)] min-w-0">
 									<Show when={minimapExtEnabled()}>
@@ -3105,6 +3238,47 @@ export default function App() {
 						{/* Editor Surface */}
 						<main class="flex-1 min-h-0 relative overflow-hidden">
 							<Show
+								when={!diffCanvasState()}
+								fallback={
+									<EditorDiffCanvas
+										title={diffCanvasState()!.title}
+										items={diffCanvasState()!.items}
+										initialIndex={diffCanvasState()!.initialIndex}
+										activeTheme={activeTheme()}
+										resolvedGrammars={extensionResolution().resolvedGrammars}
+										onOpenInEditor={(fp) => {
+											setDiffCanvasState(null);
+											void openFile(fp);
+										}}
+										onRevertWrite={async (item) => {
+											await hostRpc.saveFile({
+												path: item.filePath,
+												fullText: item.beforeText,
+											});
+											const openTab = tabs().find((t) => t.path === item.filePath);
+											if (openTab) {
+												loro.initDocument(item.filePath, item.beforeText);
+												setTabs((prev) =>
+													prev.map((t) =>
+														t.path === item.filePath
+															? {
+																	...t,
+																	text: item.beforeText,
+																	savedText: item.beforeText,
+																	dirty: false,
+																	externalVersion: t.externalVersion + 1,
+																}
+															: t,
+													),
+												);
+											}
+											showToast(`Reverted ${item.filePath.split(/[/\\]/).pop()}`);
+										}}
+										onClose={() => setDiffCanvasState(null)}
+									/>
+								}
+							>
+							<Show
 								when={activeTab()}
 								fallback={
 									<div class="h-full w-full flex flex-col items-center justify-center p-8 text-center">
@@ -3233,10 +3407,33 @@ export default function App() {
 													}
 													onSaveRequest={() => void saveActiveFile()}
 													onGoToDefinition={(sym) => void handleGoToDefinition(sym)}
+													onFormatDocument={() => void formatActiveDocument()}
+													onRunCppFile={(fp) => void runCppFileByPath(fp)}
+													onDebugCppFile={(fp) => void debugCppFileByPath(fp)}
+													onOpenMarkdownPreview={(fp) => void openMarkdownPreviewSideBySide(fp)}
 													onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
 													onRequestInlineCompletion={handleRequestInlineCompletion}
 												/>
 											</div>
+											<Show when={markdownPreviewPath() && markdownPreviewPath() === tab().path}>
+												<div class="border-l w-1/2 border-[var(--lw-border)] flex flex-col min-w-0 min-h-0 bg-[var(--lw-bg-panel)]">
+													<div class="px-3 py-1 border-b border-[var(--lw-border)]/70 bg-[var(--lw-bg-void)]/80 flex items-center justify-between gap-2 text-[11px] shrink-0">
+														<span class="font-semibold text-[var(--lw-jade)] truncate">
+															Rendered Markdown — {tab().name}
+														</span>
+														<button
+															type="button"
+															onClick={() => setMarkdownPreviewPath(null)}
+															class="px-2 py-0.5 rounded lw-btn-theme hover:text-rose-400 text-[10px]"
+														>
+															Close Preview
+														</button>
+													</div>
+													<div class="flex-1 min-h-0 overflow-y-auto lw-scroll p-4 text-xs">
+														<MarkdownView markdown={tab().text} />
+													</div>
+												</div>
+											</Show>
 											<Show when={splitMode() !== "none"}>
 												<div
 													class={`${
@@ -3300,6 +3497,7 @@ export default function App() {
 										</div>
 									);
 								}}
+							</Show>
 							</Show>
 
 							<Show when={zenMode()}>
@@ -3481,7 +3679,7 @@ export default function App() {
 							class="hover:text-[var(--lw-jade)]"
 							title="Check for Updates"
 						>
-							v{updateResult()?.currentVersion ?? "0.6.0"}
+							v{updateResult()?.currentVersion ?? "0.6.1"}
 						</button>
 						<button
 							type="button"
@@ -3654,7 +3852,7 @@ export default function App() {
 
 			<AboutModal
 				open={aboutModalOpen()}
-				version={updateResult()?.currentVersion ?? "0.6.0"}
+				version={updateResult()?.currentVersion ?? "0.6.1"}
 				coreVersion={coreVersion()}
 				onOpenDocs={() => setDocsModalOpen(true)}
 				onClose={() => setAboutModalOpen(false)}

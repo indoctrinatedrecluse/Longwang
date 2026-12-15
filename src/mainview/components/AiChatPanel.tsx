@@ -58,6 +58,8 @@ export interface AiChatPanelProps {
 	onApprove: (approvalId: string, approved: boolean) => void;
 	onInsertCode?: (code: string) => void;
 	onApplyDiff?: (code: string) => void;
+	onInspectWriteDiff?: (write: import("../../shared/aiTypes").AiWriteRecord) => void;
+	onReviewAllWrites?: (writes: import("../../shared/aiTypes").AiWriteRecord[]) => void;
 	inlineAiEnabled: boolean;
 	onToggleInlineAi: (
 		enabled: boolean,
@@ -334,6 +336,8 @@ export default function AiChatPanel(props: AiChatPanelProps) {
 									message={msg}
 									onInsertCode={props.onInsertCode}
 									onApplyDiff={props.onApplyDiff}
+									onInspectWriteDiff={props.onInspectWriteDiff}
+									onReviewAllWrites={props.onReviewAllWrites}
 								/>
 							)
 						}

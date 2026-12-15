@@ -96,3 +96,32 @@ export interface CppRunConfig {
 	cppStandard: "c++23" | "c++20" | "c++17";
 	updatedAt: number;
 }
+
+export function isCppSourceOrHeader(filePath: string | null | undefined): boolean {
+	if (!filePath) return false;
+	return /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|ixx|cppm)$/i.test(filePath.trim());
+}
+
+export function isMarkdownFile(filePath: string | null | undefined): boolean {
+	if (!filePath) return false;
+	return /\.(?:md|mdx|markdown)$/i.test(filePath.trim());
+}
+
+export function computeLineDiffStats(before: string, after: string): { added: number; removed: number } {
+	const a = (before ?? "").split(/\r?\n/);
+	const b = (after ?? "").split(/\r?\n/);
+	const setA = new Map<string, number>();
+	for (const line of a) setA.set(line, (setA.get(line) ?? 0) + 1);
+	let common = 0;
+	for (const line of b) {
+		const cnt = setA.get(line) ?? 0;
+		if (cnt > 0) {
+			common++;
+			setA.set(line, cnt - 1);
+		}
+	}
+	return {
+		removed: Math.max(0, a.length - common),
+		added: Math.max(0, b.length - common),
+	};
+}

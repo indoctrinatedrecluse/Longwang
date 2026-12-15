@@ -271,12 +271,21 @@ export default function TerminalPanel(props: TerminalPanelProps) {
 		});
 
 		const unsubExit = onPtyExit((payload) => {
-			if (payload.ptyId === ptyId()) {
-				term?.writeln("\r\n\x1b[33m[ConPTY session exited]\x1b[0m");
+			const exitedSession = sessions().find((s) => s.ptyId === payload.ptyId);
+			if (!exitedSession) return;
+			const remaining = sessions().filter((s) => s.id !== exitedSession.id);
+			setSessions(remaining);
+			if (remaining.length === 0) {
+				term?.reset();
+				setActiveSessionId("");
+				props.onClose();
+			} else if (activeSessionId() === exitedSession.id) {
+				const fallback = remaining[remaining.length - 1];
+				setActiveSessionId(fallback.id);
+				term?.reset();
+				if (fallback.buffer) term?.write(fallback.buffer);
+				term?.focus();
 			}
-			setSessions((prev) =>
-				prev.map((s) => (s.ptyId === payload.ptyId ? { ...s, ptyId: null } : s)),
-			);
 		});
 
 		void spawnPty(undefined, true);

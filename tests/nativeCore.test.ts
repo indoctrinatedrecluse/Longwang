@@ -41,6 +41,7 @@ import {
 	unwindCppTemplateErrors,
 } from "../src/bun/cppProEngines";
 import { listDetectedLspServers } from "../src/bun/lspBridge";
+import { computeLineDiffStats, isCppSourceOrHeader, isMarkdownFile } from "../src/shared/ideTypes";
 import {
 	ThinkTagSplitter,
 	evaluateToolPermissionPolicy,
@@ -1560,6 +1561,22 @@ describe("Longwang v0.6.0 API Studio, C++23 Pro Diagnostics & Polyglot Ops Studi
 			expect(v6Notes).toContain("API Studio Pro");
 			expect(v6Notes).toContain("C++23 Pro Diagnostics");
 			expect(v6Notes).not.toContain("Sovereign Licensing");
+
+			expect(isCppSourceOrHeader("src/main.cpp")).toBe(true);
+			expect(isCppSourceOrHeader("include/core.hpp")).toBe(true);
+			expect(isCppSourceOrHeader("README.md")).toBe(false);
+			expect(isMarkdownFile("README.md")).toBe(true);
+			expect(isMarkdownFile("docs/notes.mdx")).toBe(true);
+			expect(isMarkdownFile("src/main.cpp")).toBe(false);
+
+			const diffStats = computeLineDiffStats("a\nb\nc", "a\nx\nc\nd");
+			expect(diffStats.removed).toBe(1);
+			expect(diffStats.added).toBe(2);
+
+			const v61Notes = extractChangelogForVersion(changelog, "0.6.1");
+			expect(v61Notes).toContain("EditorDiffCanvas");
+			expect(v61Notes).toContain("Render Markdown Side-by-Side");
+			expect(v61Notes).not.toContain("API Studio Pro");
 		} finally {
 			store?.close();
 			try {

@@ -42,7 +42,8 @@ import {
 	Waypoints,
 	Server,
 } from "lucide-solid";
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { isCppSourceOrHeader, isMarkdownFile } from "../../shared/ideTypes";
 import type {
 	AgentPermissionMode,
 	AgyBinaryStatus,
@@ -321,6 +322,11 @@ export interface SidebarProps {
 	onLaunchAcpLogin: () => Promise<{ ok: boolean; message: string }>;
 	onInsertAiCode?: (code: string) => void;
 	onApplyDiffAiCode?: (code: string) => void;
+	onInspectAiWriteDiff?: (write: import("../../shared/aiTypes").AiWriteRecord) => void;
+	onReviewAiRunWrites?: (writes: import("../../shared/aiTypes").AiWriteRecord[]) => void;
+	onRunCppFile?: (path: string) => void;
+	onDebugCppFile?: (path: string) => void;
+	onOpenMarkdownPreview?: (path: string) => void;
 	inlineAiEnabled: boolean;
 	onToggleInlineAi: (
 		enabled: boolean,
@@ -339,6 +345,13 @@ export default function Sidebar(props: SidebarProps) {
 		{},
 	);
 	const [explorerFilter, setExplorerFilter] = createSignal("");
+	const [explorerCtx, setExplorerCtx] = createSignal<{ entry: DirEntry; x: number; y: number } | null>(null);
+
+	onMount(() => {
+		const closeCtx = () => setExplorerCtx(null);
+		window.addEventListener("click", closeCtx);
+		onCleanup(() => window.removeEventListener("click", closeCtx));
+	});
 
 	function gitBadgeForPath(absPath: string): { code: string; colorClass: string } | null {
 		const summary = props.gitSummary;
@@ -495,6 +508,10 @@ export default function Sidebar(props: SidebarProps) {
 											? void toggleDir(entry)
 											: props.onOpenFile(entry.path)
 									}
+									onContextMenu={(e) => {
+										e.preventDefault();
+										setExplorerCtx({ entry, x: e.clientX, y: e.clientY });
+									}}
 									style={{ "padding-left": `${depth * 14 + 8}px` }}
 									class={`flex-1 min-w-0 flex items-center gap-1.5 py-1 pr-1 text-left text-xs truncate transition-colors rounded ${
 										isActive()
@@ -749,6 +766,90 @@ export default function Sidebar(props: SidebarProps) {
 					<div class="flex-1 overflow-y-auto lw-scroll py-1.5 px-1">
 						{renderTreeEntries(rootEntries(), 0)}
 					</div>
+					<Show when={explorerCtx()}>
+						{(ctx) => (
+							<div
+								onClick={(e) => e.stopPropagation()}
+								style={{ left: `${ctx().x}px`, top: `${ctx().y}px` }}
+								class="fixed z-[95] w-60 rounded-[var(--lw-radius)] border border-[var(--lw-menu-border)] bg-[var(--lw-menu-bg)] py-1 shadow-2xl text-xs backdrop-blur-xl"
+							>
+								<Show when={!ctx().entry.isDir}>
+									<button
+										type="button"
+										onClick={() => {
+											props.onOpenFile(ctx().entry.path);
+											setExplorerCtx(null);
+										}}
+										class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)]"
+									>
+										Open File
+									</button>
+								</Show>
+								<Show when={!ctx().entry.isDir && isCppSourceOrHeader(ctx().entry.path)}>
+									<div class="my-1 border-t border-[var(--lw-border)]/60" />
+									<Show when={props.onRunCppFile}>
+										<button
+											type="button"
+											onClick={() => {
+												props.onRunCppFile?.(ctx().entry.path);
+												setExplorerCtx(null);
+											}}
+											class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] text-[var(--lw-amber)]"
+										>
+											Run C/C++ File (Dragon Kiln)
+										</button>
+									</Show>
+									<Show when={props.onDebugCppFile}>
+										<button
+											type="button"
+											onClick={() => {
+												props.onDebugCppFile?.(ctx().entry.path);
+												setExplorerCtx(null);
+											}}
+											class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] text-rose-400"
+										>
+											Debug C/C++ File (GDB/MI)
+										</button>
+									</Show>
+								</Show>
+								<Show when={!ctx().entry.isDir && isMarkdownFile(ctx().entry.path) && props.onOpenMarkdownPreview}>
+									<div class="my-1 border-t border-[var(--lw-border)]/60" />
+									<button
+										type="button"
+										onClick={() => {
+											props.onOpenMarkdownPreview?.(ctx().entry.path);
+											setExplorerCtx(null);
+										}}
+										class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] text-[var(--lw-jade)]"
+									>
+										Render Markdown Side-by-Side
+									</button>
+								</Show>
+								<div class="my-1 border-t border-[var(--lw-border)]/60" />
+								<button
+									type="button"
+									onClick={() => {
+										void navigator.clipboard?.writeText(ctx().entry.path);
+										props.onToast(`Copied path: ${ctx().entry.name}`);
+										setExplorerCtx(null);
+									}}
+									class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)]"
+								>
+									Copy Full Path
+								</button>
+								<button
+									type="button"
+									onClick={() => {
+										void props.onDeleteEntry(ctx().entry.path);
+										setExplorerCtx(null);
+									}}
+									class="w-full px-3 py-1.5 text-left hover:bg-[var(--lw-menu-hover)] text-rose-400"
+								>
+									Delete
+								</button>
+							</div>
+						)}
+					</Show>
 				</Show>
 
 				<Show when={props.activeTab === "cpp"}>
@@ -1173,6 +1274,8 @@ export default function Sidebar(props: SidebarProps) {
 							}
 							onInsertCode={props.onInsertAiCode}
 							onApplyDiff={props.onApplyDiffAiCode}
+							onInspectWriteDiff={props.onInspectAiWriteDiff}
+							onReviewAllWrites={props.onReviewAiRunWrites}
 							inlineAiEnabled={props.inlineAiEnabled}
 							onToggleInlineAi={props.onToggleInlineAi}
 							onInlineAiConfigChange={props.onInlineAiConfigChange}
@@ -1218,6 +1321,8 @@ export default function Sidebar(props: SidebarProps) {
 							}
 							onInsertCode={props.onInsertAiCode}
 							onApplyDiff={props.onApplyDiffAiCode}
+							onInspectWriteDiff={props.onInspectAiWriteDiff}
+							onReviewAllWrites={props.onReviewAiRunWrites}
 						/>
 					</StudioGate>
 				</Show>

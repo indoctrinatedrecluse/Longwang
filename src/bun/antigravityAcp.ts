@@ -528,7 +528,7 @@ async function ensureAcpSession(params: {
 
 	await connection.agent.request(AGENT_METHODS.initialize, {
 		protocolVersion: PROTOCOL_VERSION,
-		clientInfo: { name: "Longwang", version: "0.6.0" },
+		clientInfo: { name: "Longwang", version: "0.6.1" },
 		clientCapabilities: {
 			fs: { readTextFile: true, writeTextFile: true },
 		},
