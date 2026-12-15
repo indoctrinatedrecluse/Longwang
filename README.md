@@ -2,25 +2,34 @@
 
 > *Named after **Lóngwáng (龍王)**, the Dragon King & Dragon God of the Four Seas in Chinese mythology — ruler of the East Sea Crystal Palace (東海水晶宮), abyssal currents, and tempestuous storms.*
 
-🌊 **Longwang** is a modular desktop code editor and **dedicated C/C++23 IDE** forged from two complementary stacks fused over `bun:ffi` and typed Electrobun RPC: a **multi-threaded C++23 native engine** underneath an **Electrobun + Bun + SolidJS + CodeMirror 6 + Loro CRDT** studio.
+🌊 **Longwang (`v0.6.1`)** is a modular desktop code studio and **dedicated C/C++23 IDE** forged from two complementary stacks fused over `bun:ffi` and typed Electrobun RPC: a **multi-threaded C++23 native engine** underneath an **Electrobun + Bun + SolidJS + CodeMirror 6 + Loro CRDT** workbench.
 
 ---
 
 ## 🎯 Scope & Philosophy
 
-- ⚡ **Modular Polyglot Code Studio**: Language extensions powered by official CodeMirror 6 / Lezer & Legacy grammars for **C/C++23**, **Rust**, **Go**, **Java**, **C# (.NET)**, **Python**, **TypeScript/JavaScript**, **Elixir**, **Lua**, **HTML**, **CSS**, **JSON**, **SQL**, **YAML**, **Markdown**, **CMake**, **Shell**, **PowerShell**, **TOML**, & **Wren** — with stdio LSP hooks, **Jade Scroll Minimap** (`@replit/codemirror-minimap`), **Mirror Tide Merge Diff** (`@codemirror/merge`), and **East Sea Git SCM** (`Ctrl+Shift+G`).
-- 🔥 **First-Class C/C++23 IDE (*Dragon Kiln PRO · 龍窯*)**: Dedicated Workbench Mode (`Polyglot` ↔ `C++23 IDE`) with flashy HUD controls and genuine native C++ tooling:
-  - 🛠️ **Auto Compiler & Build Orchestration**: Auto-discovers **MSVC (`vcvars64`)**, **Clang++**, **MinGW/GCC**, **CMake**, **Ninja**, **CTest**, **`clang-format`**, **`clangd`**, and **GDB/LLDB** across `PATH` and common Windows installation directories, supports compiler & C++23/20/17 standard selection, Clean/Release/Debug builds, C++23 scaffolding, and `compile_commands.json` export.
-  - 🐞 **GDB/MI Step Debugger (`Shift+F5`)**: Interactive GDB/MI (`--interpreter=mi2`) session with clickable CodeMirror gutter breakpoint orbs, Step Over/Into/Out/Continue, Call Stack frames, Locals, and Watch expression evaluation.
-  - 🔬 **Live x64 Assembly & Preprocessor Explorer**: Compiles active C++23 buffers on the fly to Intel x64 Assembly (`-S` / `/FAs`) with `c++filt` symbol demangling, `-O0`–`-O3` optimization switching, preprocessed output (`-E`), and `#include` inspection.
-  - 💡 **C++23 IntelliSense & Snippets**: Powered by external `clangd` LSP with an automatic local **C++23 STL / `#include` / symbol completion & hover fallback** engine plus 10+ built-in C++23 snippets.
-  - 🩺 **Inline Compiler Diagnostics**: Parses MSVC (`Cxxxx`) and Clang/GCC build diagnostics directly into CodeMirror 6 squiggles and the Problems tab.
-  - 🧬 **Native C++23 Symbol Outline & `F12` Go-to-Definition**: `longwang_core.dll` parses `#include`s, namespaces, classes, structs, enums, concepts, macros, and functions across files.
-  - 🔄 **Companion Header ↔ Source Switching (`Alt+O`) & Creation**, **`clang-format` (`Shift+Alt+F`)**, & **Polyglot / Binary Runner** (`Ctrl+F5` / ConPTY `pwsh`, `powershell`, `cmd`, Git Bash, MSYS2, Cygwin, WSL).
-- 🧩 **Modular Extension Manager, License Gating & Conflict Resolution Engine (`.lwext` & Native `.dll`)**: Cleanly separated **Language**, **General Editor UI**, and **C++ IDE UI** extensions with SQLite-backed **License Tier Gating (`COMMUNITY`/`PRO`)**, deterministic conflict resolution (`user-first` / `native-first` / `builtin-first`) across languages, grammars, UI slots, snippets, commands, and keybindings, plus per-conflict user pin overrides.
-- 🎨 **Theme Studio (`.lwtheme`)**: Custom JSON-based `.lwtheme` format with live color-picker customization, syntax token theming, import/export, and 4 built-in mythological palettes.
-- 🔄 **GitHub Release Auto-Updater**: Checks GitHub Releases once on startup and manually via `Tools -> Check for Updates...`, rendering the matching `CHANGELOG.md` release notes in Markdown inside a modal updater.
-- 🏮 **Chinese Mythology Aesthetic & Backdrop Switcher**: Translucent *Xuánmò* (玄墨) obsidian-jade glass panels over **Still** and **Moving Video** Dragon Palace backdrops (defaults to Still mode; clicking `Still` or `Video` toggles modes or cycles to the next background).
+- ⚡ **Modular Polyglot Code Studio & Editor QoL**:
+  - **35+ Language Packs & Grammars**: Official CodeMirror 6 / Lezer & Legacy modes for **C/C++23**, **Rust**, **Go**, **Java**, **C# (.NET)**, **Python**, **TypeScript/JavaScript**, **Elixir**, **Lua**, **Zig**, **Swift**, **Dart/Flutter**, **Scala**, **Julia**, **R**, **Octave/MATLAB**, **Haskell**, **OCaml**, **Erlang**, **Clojure**, **D**, **Fortran**, **Perl**, **Verilog/SystemVerilog**, **VHDL**, **Assembly (GAS/x86)**, **WebAssembly Text (WAT)**, **XML/SVG**, **Dockerfile**, **Protobuf**, **LaTeX**, **NSIS**, **Sass**, **Diff/Patch**, **Brainfuck (built-in VM)**, HTML/CSS/JSON/SQL/YAML/Markdown/CMake/Shell/PowerShell/TOML/Kotlin/Ruby/Wren, plus dynamic **Command Palette syntax switching**.
+  - **Rich Editor Surface**: Vertical & Horizontal **Split Editor Panes** (`Ctrl+\`), **Sticky Scroll Headers**, **Bracket Pair Colorization**, **Vertical Indentation Guides**, **Inline Color Swatches** (`#hex`, `rgb()`, `hsl()`, `oklch()` with live color picker), **Multi-Cursor (`Ctrl+D`, `Ctrl+Shift+L`)**, **Reopen Closed Tab (`Ctrl+Shift+T`)**, **Zen Mode (`F11`)**, **Jade Scroll Minimap**, **In-Canvas Industry Diff UI** (`@codemirror/merge` Side-by-Side & Unified), `.editorconfig` resolution, and **Unified Formatting** (`clang-format`, `rustfmt`, `gofmt`, `ruff`, `biome`, `prettier`).
+  - **File-Type-Aware Right-Click Context Menus**: Run/Debug actions appear exclusively on C/C++ files across the Editor, Tab Bar, and Explorer; **Render Markdown Side-by-Side** appears exclusively on `.md`/`.mdx` files (opening a live-synced rendered Markdown preview in the editor canvas).
+  - **Multi-Tab ConPTY Terminal**: VT100 ConPTY supporting `pwsh`, `powershell`, `cmd`, Git Bash, MSYS2, Cygwin & WSL, clickable `file:line:col` output links, dedicated **Problems / Polyglot Runner / Output / Debug Console** tabs, and clean tab/panel exit on `exit`.
+- 🔥 **First-Class C/C++23 IDE (*Dragon Kiln PRO · 龍窯*)**:
+  - 🛠️ **Auto Compiler, Run Configs & Build Orchestration**: Auto-discovers **MSVC (`vcvars64`)**, **Clang++**, **MinGW/GCC**, **CMake**, **Ninja**, **CTest**, **`clang-format`**, **`clangd`**, and **GDB/LLDB**; supports per-workspace SQLite **Run Configurations (`F5`)**, `Debug`/`Release`/`RelWithDebInfo`, C++23/20/17 selection, scaffolding, and `compile_commands.json` generation.
+  - 🐞 **GDB/MI Step Debugger & Watch Studio (`Shift+F5`)**: Interactive `--interpreter=mi2` session with gutter breakpoint orbs, conditional breakpoints, Step Over/Into/Out/Continue, Call Stack, Locals, Memory Hex Reader, CPU Registers, Disassembly & raw GDB console.
+  - 🛡️ **C++23 Pro Diagnostics & Compiler Explorer**: **ASan/UBSan runner & crash stack decoder**, **C++20/23 Module Dependency DAG**, **Template & Concept Error Unwinder**, **`.clang-tidy` Preset Writer**, **vcpkg / Conan package manager**, **x64 Assembly Explorer** (`-S` / `/FAs` + `c++filt`), **Struct ABI Padding**, **`#include` Graph**, and **`-ftime-trace` / Ninja Profiler**.
+  - 💡 **Universal LSP & C++23 IntelliSense**: Stdio JSON-RPC LSP client bridging **`clangd`**, **`rust-analyzer`**, **`gopls`**, **`pyright-langserver`**, **`typescript-language-server`**, **`zls`**, **`dart`**, and **`jdtls`** (`F12` Go-to-Definition, `Shift+F12` References, `F2` Rename), backed by a local C++23 STL/header completion & hover engine.
+- 🤖 **Agentic AI Studios (`Longwang Oracle · BYOK` & `Antigravity ACP`)**:
+  - **11 BYOK Providers** (OpenAI, OpenRouter, DeepSeek, Google Gemini, Anthropic, Groq, Mistral, xAI, Together, Ollama, Custom) with **Win32 DPAPI Encrypted Key Vault**, tool-free **Final Synthesis Recovery**, optional **FIM Ghost Autocomplete**, `@file`/`@git-diff` mentions, workspace-isolated history, and **Default / Ask Everything / Read-Only / YOLO** modes.
+  - **Antigravity ACP (`agy acp --stdio`)** with an interactive **Setup & Manual Sign-In Guide** modal (`agy acp --login` in ConPTY).
+  - **In-Canvas AI Diff Review**: Clicking any file write in BYOK AI Chat or Antigravity ACP opens a live diff in the editor canvas; clicking **Review** on the run summary report opens a multi-file diff review session with revert support.
+- 🧰 **Polyglot UI Studios & DevOps Workbench**:
+  - **API Studio Pro**: Postman/Insomnia-grade HTTP, GraphQL, WebSocket & SSE client with folder collections, Environment Variables (`{{var}}`), Auth presets (Bearer/Basic/API Key), pre/post-response `expect` test scripts, Collection Runner, cURL/Postman v2.1/OpenAPI 3.x import/export, JSONPath filter, Response Diff & multi-language Codegen (`curl`, `fetch`, `Python`, `Go`, `C++ libcurl`).
+  - **SCM, Data, Infra & Diagnostics**: **Git & `gh` Studio + PR/Issues/Gists**, **SQLite/CSV/DuckDB Browser**, **PE/ELF Binary Inspector**, **Docker/Podman Workbench**, **WebGL2 GLSL Shader / OpenAPI / Mermaid Studio**, **SSH / Cron / Log Tail Ops**, **Per-Save SQLite Local File History**, **Ecosystem Dependency Audit**, **Test Explorer**, **Regex Sandbox**, **JSON/YAML/TOML Tree**, **Bookmarks**, **Snippet Vault**, **Clipboard Ring**, **Crypto/JWT Tools**, **`.env` Studio**, and **Local Ports Monitor**.
+- 🔐 **Sovereign Licensing, Extension Manager & Conflict Resolution**:
+  - **60-Day Evaluation Trial + Paid Tiers (`USER`, `DEV`, `ADMIN`)** integrated with Licensor (`ADM` username/HWID; `DEV`/`USER` username/password/HWID), persisted in Win32 Registry + DPAPI across updates, with live UI studio unlock/lock without reloads (language packs, syntax, snippets & terminal always remain unlocked) and root `LICENSE` integration.
+  - Deterministic extension conflict resolution (`user-first` / `native-first` / `builtin-first`) across `.lwext` packs & native `.dll` plugins.
+- 🎨 **Theme Studio (`.lwtheme`), Auto-Updater & Dragon Palace Backdrops**:
+  - Custom `.lwtheme` UI + syntax palette forge, GitHub Release auto-updater (`longwang_sfx.exe` self-extracting installer with targeted process cleanup & System32 `tar.exe` / PowerShell fallback), and **Still / Video** Dragon Palace backdrops.
 
 ---
 
@@ -30,24 +39,23 @@
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ 🎨 UI Layer (WebView2 via Electrobun)                                   │
 │  • SolidJS (Fine-grained signals) + Tailwind CSS v4 + .lwtheme Engine   │
-│  • CodeMirror 6 + Lezer + Snippets + Loro CRDT (Time-travel snapshots)  │
-│  • Still / Video Dragon Palace Backdrop Stage (Stills default + Cycles)  │
+│  • CodeMirror 6 + @codemirror/merge + Split Panes + Sticky Scroll       │
+│  • 25+ Polyglot / C++23 / API / Ops / AI Studios + Backdrop Stage       │
 └───────────────────────────────┬─────────────────────────────────────────┘
                                 │ Typed AES-GCM Electrobun RPC
 ┌───────────────────────────────▼─────────────────────────────────────────┐
 │ ⚡ Host & Orchestration Runtime (Bun 1.4.5 + Electrobun 2.0.7)          │
-│  • bun:sqlite (Workspaces, Open Tabs, Extensions, Themes, CRDT Pearls)  │
-│  • Extension Manager (.lwext packs + dynamic native .dll plugins)       │
-│  • Theme Manager (.lwtheme loader/forge) + JSON-RPC 2.0 Stdio LSP       │
-│  • C/C++ IDE Runner (CMake, Ninja, CTest, MSVC, clang-format, F12)      │
+│  • bun:sqlite (Workspaces, Tabs, API Collections, File History, CRDT)   │
+│  • AI Chat Engine (Vercel AI SDK), Antigravity ACP & Universal LSP      │
+│  • Sovereign License Manager, Extension Conflict Engine & API Studio    │
+│  • C++23 Kiln Orchestrator (CMake, Ninja, CTest, GDB/MI, Sanitizers)    │
 └───────────────────────────────┬─────────────────────────────────────────┘
                                 │ Zero-Copy C ABI (bun:ffi)
 ┌───────────────────────────────▼─────────────────────────────────────────┐
-│ 🐉 Native Core (C++23 / MSVC / CMake -> longwang_core.dll + *.dll)      │
-│  • Memory-Mapped Piece Table Buffer (O(1) file mapping + piece spans)   │
-│  • Embedded Wren 0.4.0 VM (Live Editor buffer macro scripting)          │
-│  • std::jthread Parallel Workspace Search & File Indexer                │
-│  • Windows ConPTY Pseudo-Terminal + C/C++ Outline Lexer                 │
+│ 🐉 Native Core & Installer (C++23 / MSVC / CMake -> longwang_core.dll)  │
+│  • Memory-Mapped Piece Table Buffer + Embedded Wren 0.4.0 VM            │
+│  • std::jthread Parallel Search + C++ Outline + Windows ConPTY          │
+│  • Win32 DPAPI Encryption, Registry Vault & LWSFX02 GUI Setup Wizard    │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -55,13 +63,14 @@
 | :--- | :--- | :--- |
 | 🖥️ **Desktop Shell** | **Electrobun 2.0.7 + Bun 1.4.5** | Native WebView2 windowing, encrypted IPC, & FFI host |
 | 💎 **Frontend UI** | **SolidJS + Tailwind CSS v4 + Lucide** | Zero-VDOM reactive workbench & Chinese-mythology styling |
-| ✍️ **Editor Core** | **CodeMirror 6 + Lezer** | Polyglot incremental parsing, folding, snippets, & lint |
-| 🧩 **Extensions** | **`.lwext.json` + Native C++23 `.dll`** | Modular packs, snippets, Wren hooks, & FFI DLL plugins |
+| ✍️ **Editor Core** | **CodeMirror 6 + Lezer + Merge** | 35+ languages, split panes, sticky scroll, swatches, & diffs |
+| 🤖 **AI & Protocols** | **Vercel AI SDK + ACP + Stdio LSP** | BYOK 11-provider agent, Antigravity ACP, & `clangd`/polyglot LSP |
+| 🌐 **API & Ops** | **API Studio Pro + `gh` + SSH + Docker** | Postman-grade HTTP/GQL/WS/SSE, containers, & remote ops |
+| 🧩 **Extensions** | **`.lwext.json` + Native C++23 `.dll`** | Conflict-resolved packs, license-gated studios, & DLL plugins |
 | 🎨 **Theming** | **`.lwtheme` Engine** | Custom UI + syntax palette format with live color forge |
-| 🕰️ **History / CRDT** | **Loro CRDT (`loro-crdt/base64`)** | Content-addressable document ops & time-travel checkpoints |
-| 🗄️ **Local Store** | **`bun:sqlite`** | Persistent sessions, recent realms, extensions, & snapshots |
-| 🔩 **Native Engine** | **C++23 (`longwang_core.dll`)** | Piece Table, multi-threaded search, C++ outline, & ConPTY |
-| 🪶 **Macro VM** | **Wren 0.4.0** | Embedded class-based scripting with live `Editor` bindings |
+| 🕰️ **History / CRDT** | **Loro CRDT + SQLite Local History** | Time-travel pearls & automatic per-save file revisions |
+| 🗄️ **Local Store** | **`bun:sqlite` + Win32 DPAPI / Registry** | Persistent state, API/SSH/Cron stores, & encrypted credentials |
+| 🔩 **Native Engine** | **C++23 (`longwang_core.dll` & `sfx`)** | Piece Table, Wren 0.4.0, Search, ConPTY, DPAPI, & GUI Setup |
 
 ---
 
@@ -73,17 +82,23 @@
 | `Ctrl+P` | 🔍 Quick Open workspace file |
 | `Ctrl+G` | 🎯 Go to Line (`:Col`) |
 | `Ctrl+Shift+O` | 🧬 Jump to Symbol in File (`@`) |
+| `Ctrl+\` | ◫ Split Editor Side-by-Side |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 📑 Cycle Open Tabs |
+| `Ctrl+Shift+T` | ↩️ Reopen Closed Tab |
 | `Ctrl+N` / `Ctrl+O` / `Ctrl+W` | 📄 New File / Open File / Close Tab |
 | `Ctrl+S` / `Ctrl+Shift+S` | 💾 Save active buffer / Save all dirty buffers |
+| `Ctrl+D` / `Ctrl+Shift+L` | ✨ Select Next Occurrence / Select All Occurrences (Multi-Cursor) |
 | `Ctrl+Shift+B` | 🔨 Build CMake C/C++ project |
-| `F5` | 🚀 Compile & Run active C/C++ file |
-| `F12` | 🧭 Go to C/C++ Symbol Definition across workspace |
+| `F5` / `Shift+F5` | 🚀 Unified C++ Run / 🐞 Start GDB/MI Debugger |
+| `Ctrl+F5` | ⚡ Run Active File via Polyglot Engine |
+| `F12` / `Shift+F12` / `F2` | 🧭 Go to Definition / Find References / Rename Symbol |
 | `Alt+O` | 🔄 Switch between C/C++ header and source |
-| `Shift+Alt+F` | 🪄 Format C/C++ file with `clang-format` |
-| `Alt+Z` | ↩️ Toggle Word Wrap |
+| `Shift+Alt+F` | 🪄 Format active document (`clang-format`, `rustfmt`, `prettier`, etc.) |
+| `Alt+Z` / `Alt+M` / `Alt+D` | ↩️ Word Wrap / 🗺️ Minimap / 🪞 Diff Modal |
+| `F11` / `Ctrl+Alt+Z` | 🧘 Toggle Zen / Focus Mode |
 | `Ctrl+=` / `Ctrl+-` | 🔎 Adjust Editor Font Size |
-| `Ctrl+Shift+F` | 🔎 Open C++23 Multi-Threaded Workspace Search |
+| `Ctrl+Shift+F` / `Ctrl+Shift+G` | 🔎 C++23 Workspace Search / 🌿 Git SCM |
+| `Ctrl+Shift+I` / `Ctrl+Shift+A` | 🤖 Longwang Oracle (BYOK) / 🛰️ Antigravity ACP |
 | `Ctrl+,` / `Ctrl+Shift+X` | 🎨 Theme Studio Modal / 🧩 Extension Manager Modal |
 | `Ctrl+B` / `Ctrl+\`` | 🗂️ Toggle Sidebar / 🐚 Toggle Four Seas ConPTY Terminal |
 
@@ -92,18 +107,21 @@
 ## 🚀 Building & Running
 
 ```powershell
-# Compile C++23 longwang_core.dll, dragon_metrics_ext.dll & run CTest
+# Compile C++23 longwang_core.dll, dragon_metrics_ext.dll, longwang_sfx.exe & run CTest
 bun run build:native
 
-# Run Bun FFI, ConPTY, C++ IDE, Extension Manager, Theme Manager & Loro tests
+# Run TypeScript check & full Bun integration test suite
+bun x tsc --noEmit
 bun test
 
-# Launch Longwang in development mode
-bun run dev
+# Run full local verification pipeline (Native + CTest + tsc + bun test + Vite + Electrobun)
+powershell -ExecutionPolicy Bypass -File scripts/run.ps1 -Mode build-only -RunTests
 
-# Launch Longwang with Vite HMR
+# Launch Longwang in development mode (or with Vite HMR)
+bun run dev
 bun run dev:hmr
 
-# Build production bundle
+# Build production bundle & package Windows Setup.exe + portable.zip
 bun run build
+powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1 -Tag v0.6.1
 ```
